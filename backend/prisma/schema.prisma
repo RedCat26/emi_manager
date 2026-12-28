@@ -1,0 +1,346 @@
+// ============================================================================
+// EMI Management System - PostgreSQL + Prisma ORM Schema
+// 10 relational tables with UUID primary keys, NUMERIC(12,2) financials,
+// DATE due dates, TIMESTAMPTZ payment timestamps, and phone/IMEI indexes.
+// ============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  admin
+  staff
+}
+
+enum EmiAccountStatus {
+  Active
+  Completed
+  Closed
+}
+
+enum InstallmentPaymentStatus {
+  Paid
+  Partial
+  Pending
+  Overdue
+}
+
+enum BounceStatus {
+  Pending
+  Paid
+  Waived
+  Reversed
+}
+
+enum DocumentType {
+  PAN
+  AADHAAR
+  CUSTOMER_PHOTO
+  GUARANTOR_PHOTO
+  CHEQUE
+  AGREEMENT
+}
+
+// 1. users
+model User {
+  id             String          @id @default(uuid()) @db.Uuid
+  name           String          @db.VarChar(120)
+  email          String          @unique @db.VarChar(160)
+  passwordHash   String          @map("password_hash") @db.VarChar(255)
+  role           UserRole        @default(admin)
+  isActive       Boolean         @default(true) @map("is_active")
+  lastLoginAt    DateTime?       @map("last_login_at") @db.Timestamptz(6)
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  emiPayments    EmiPayment[]       @relation("EmiPaymentRecordedBy")
+  bouncePayments BouncePayment[]    @relation("BouncePaymentRecordedBy")
+  uploadedDocs   CustomerDocument[] @relation("DocumentUploadedBy")
+  auditLogs      AuditLog[]
+
+  @@index([role, isActive])
+  @@map("users")
+}
+
+// 2. customers
+model Customer {
+  id                         String          @id @default(uuid()) @db.Uuid
+  customerCode               String          @unique @map("customer_code") @db.VarChar(32)
+  loanId                     String          @unique @map("loan_id") @db.VarChar(32)
+  fullName                   String          @map("full_name") @db.VarChar(150)
+  phone                      String          @db.VarChar(30)
+  alternatePhone             String?         @map("alternate_phone") @db.VarChar(30)
+  address                    String?         @db.Text
+  guarantorName              String?         @map("guarantor_name") @db.VarChar(150)
+  guarantorImeiNumber        String?         @map("guarantor_imei_number") @db.VarChar(32)
+  guarantorPhoneNumber       String?         @map("guarantor_phone_number") @db.VarChar(30)
+  guarantorDeviceName        String?         @map("guarantor_device_name") @db.VarChar(150)
+  guarantorRelationship      String?         @map("guarantor_relationship") @db.VarChar(40)
+  guarantorRelationshipOther String?         @map("guarantor_relationship_other") @db.VarChar(100)
+  notes                      String?         @db.Text
+  createdAt                  DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                  DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  devices                    Device[]
+  emiAccounts                EmiAccount[]
+  installments               EmiInstallment[]
+  emiPayments                EmiPayment[]
+  emiBounces                 EmiBounce[]
+  bouncePayments             BouncePayment[]
+  documents                  CustomerDocument[]
+
+  @@index([fullName])
+  @@index([phone])
+  @@index([alternatePhone])
+  @@index([guarantorName])
+  @@index([guarantorPhoneNumber])
+  @@index([guarantorImeiNumber])
+  @@index([createdAt])
+  @@map("customers")
+}
+
+// 3. devices
+model Device {
+  id           String       @id @default(uuid()) @db.Uuid
+  customerId   String       @map("customer_id") @db.Uuid
+  deviceName   String       @map("device_name") @db.VarChar(150)
+  imei         String       @unique @db.VarChar(32)
+  devicePrice  Decimal      @map("device_price") @db.Decimal(12, 2)
+  notes        String?      @db.Text
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  customer     Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  emiAccounts  EmiAccount[]
+  emiBounces   EmiBounce[]
+
+  @@index([customerId])
+  @@index([imei])
+  @@map("devices")
+}
+
+// 4. emi_accounts
+model EmiAccount {
+  id               String           @id @default(uuid()) @db.Uuid
+  accountCode      String           @unique @map("account_code") @db.VarChar(32)
+  customerId       String           @map("customer_id") @db.Uuid
+  deviceId         String           @map("device_id") @db.Uuid
+  devicePrice      Decimal          @map("device_price") @db.Decimal(12, 2)
+  downPayment      Decimal          @default(0.00) @map("down_payment") @db.Decimal(12, 2)
+  remainingAmount  Decimal          @map("remaining_amount") @db.Decimal(12, 2)
+  monthlyEmiAmount Decimal          @map("monthly_emi_amount") @db.Decimal(12, 2)
+  totalEmiPayable  Decimal          @map("total_emi_payable") @db.Decimal(12, 2)
+  startDate        DateTime         @map("start_date") @db.Date
+  durationMonths       Int              @map("duration_months")
+  dueDay               Int              @map("due_day")
+  initialBounceAmount  Decimal          @default(100.00) @map("initial_bounce_amount") @db.Decimal(12, 2)
+  additionalBounceAmount Decimal        @default(100.00) @map("additional_bounce_amount") @db.Decimal(12, 2)
+  bounceIntervalDays   Int              @default(15) @map("bounce_interval_days")
+  maximumBounceAmount  Decimal?         @map("maximum_bounce_amount") @db.Decimal(12, 2)
+  partialPaymentPolicy String           @default("CHARGE_IF_UNPAID") @map("partial_payment_policy") @db.VarChar(30)
+  status               EmiAccountStatus @default(Active)
+  notes            String?          @db.Text
+  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  customer         Customer         @relation(fields: [customerId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  device           Device           @relation(fields: [deviceId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  installments     EmiInstallment[]
+  emiPayments      EmiPayment[]
+  emiBounces       EmiBounce[]
+
+  @@index([customerId])
+  @@index([deviceId])
+  @@index([status])
+  @@index([startDate])
+  @@map("emi_accounts")
+}
+
+// 5. emi_installments
+model EmiInstallment {
+  id                String                   @id @default(uuid()) @db.Uuid
+  emiAccountId      String                   @map("emi_account_id") @db.Uuid
+  customerId        String                   @map("customer_id") @db.Uuid
+  installmentNumber Int                      @map("installment_number")
+  emiAmount         Decimal                  @map("emi_amount") @db.Decimal(12, 2)
+  dueDate           DateTime                 @map("due_date") @db.Date
+  paidAmount        Decimal                  @default(0.00) @map("paid_amount") @db.Decimal(12, 2)
+  paymentDate       DateTime?                @map("payment_date") @db.Timestamptz(6)
+  paymentStatus     InstallmentPaymentStatus @default(Pending) @map("payment_status")
+  createdAt         DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  emiAccount        EmiAccount               @relation(fields: [emiAccountId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  customer          Customer                 @relation(fields: [customerId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  payments          EmiPayment[]
+  bounces           EmiBounce[]
+
+  @@unique([emiAccountId, installmentNumber])
+  @@index([customerId])
+  @@index([dueDate])
+  @@index([paymentStatus])
+  @@index([paymentStatus, dueDate])
+  @@map("emi_installments")
+}
+
+// 6. payment_methods
+model PaymentMethod {
+  id             String          @id @default(uuid()) @db.Uuid
+  name           String          @unique @db.VarChar(60)
+  code           String          @unique @db.VarChar(30)
+  isActive       Boolean         @default(true) @map("is_active")
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  emiPayments    EmiPayment[]
+  bouncePayments BouncePayment[]
+
+  @@map("payment_methods")
+}
+
+// 7. emi_payments (Strictly regular EMI payments — never bounce charges)
+model EmiPayment {
+  id                   String         @id @default(uuid()) @db.Uuid
+  emiAccountId         String         @map("emi_account_id") @db.Uuid
+  installmentId        String         @map("installment_id") @db.Uuid
+  customerId           String         @map("customer_id") @db.Uuid
+  paymentMethodId      String?        @map("payment_method_id") @db.Uuid
+  amount               Decimal        @db.Decimal(12, 2)
+  paymentDate          DateTime       @map("payment_date") @db.Timestamptz(6)
+  transactionReference String?        @map("transaction_reference") @db.VarChar(120)
+  notes                String?        @db.Text
+  recordedById         String?        @map("recorded_by") @db.Uuid
+  createdAt            DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  emiAccount           EmiAccount     @relation(fields: [emiAccountId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  installment          EmiInstallment @relation(fields: [installmentId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  customer             Customer       @relation(fields: [customerId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  paymentMethod        PaymentMethod? @relation(fields: [paymentMethodId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  recordedBy           User?          @relation("EmiPaymentRecordedBy", fields: [recordedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([emiAccountId])
+  @@index([installmentId])
+  @@index([customerId])
+  @@index([paymentDate])
+  @@index([transactionReference])
+  @@map("emi_payments")
+}
+
+// 8. emi_bounces (Separate from regular EMI installments)
+model EmiBounce {
+  id                String          @id @default(uuid()) @db.Uuid
+  emiAccountId      String          @map("emi_account_id") @db.Uuid
+  installmentId     String?         @map("installment_id") @db.Uuid
+  customerId        String          @map("customer_id") @db.Uuid
+  deviceId          String          @map("device_id") @db.Uuid
+  emiDueDate           DateTime        @map("emi_due_date") @db.Date
+  bounceDate           DateTime        @map("bounce_date") @db.Date
+  overdueDays          Int             @default(0) @map("overdue_days")
+  chargePeriod         Int?            @map("charge_period")
+  previousBounceAmount Decimal         @default(0.00) @map("previous_bounce_amount") @db.Decimal(12, 2)
+  newBounceAmount      Decimal         @default(0.00) @map("new_bounce_amount") @db.Decimal(12, 2)
+  bounceAmount         Decimal         @map("bounce_amount") @db.Decimal(12, 2)
+  penaltyAmount        Decimal         @default(0.00) @map("penalty_amount") @db.Decimal(12, 2)
+  totalBounceAmount    Decimal         @map("total_bounce_amount") @db.Decimal(12, 2)
+  paidAmount           Decimal         @default(0.00) @map("paid_amount") @db.Decimal(12, 2)
+  waivedAmount         Decimal         @default(0.00) @map("waived_amount") @db.Decimal(12, 2)
+  isAutoGenerated      Boolean         @default(false) @map("is_auto_generated")
+  bounceReason         String          @map("bounce_reason") @db.VarChar(255)
+  status               BounceStatus    @default(Pending)
+  reversedAt           DateTime?       @map("reversed_at") @db.Timestamptz(6)
+  reversedReason       String?         @map("reversed_reason") @db.Text
+  notes                String?         @db.Text
+  createdAt         DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  emiAccount        EmiAccount      @relation(fields: [emiAccountId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  installment       EmiInstallment? @relation(fields: [installmentId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  customer          Customer        @relation(fields: [customerId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  device            Device          @relation(fields: [deviceId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  bouncePayments    BouncePayment[]
+
+  @@index([customerId])
+  @@index([deviceId])
+  @@index([emiAccountId])
+  @@index([installmentId])
+  @@index([bounceDate])
+  @@index([status])
+  @@index([isAutoGenerated])
+  @@index([installmentId, chargePeriod])
+  @@map("emi_bounces")
+}
+
+// 9. bounce_payments (Strictly bounce recovery payments — never counted in emi_payments)
+model BouncePayment {
+  id                   String         @id @default(uuid()) @db.Uuid
+  bounceId             String         @map("bounce_id") @db.Uuid
+  customerId           String         @map("customer_id") @db.Uuid
+  paymentMethodId      String?        @map("payment_method_id") @db.Uuid
+  amount               Decimal        @db.Decimal(12, 2)
+  paymentDate          DateTime       @map("payment_date") @db.Timestamptz(6)
+  transactionReference String?        @map("transaction_reference") @db.VarChar(120)
+  notes                String?        @db.Text
+  recordedById         String?        @map("recorded_by") @db.Uuid
+  createdAt            DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  bounce               EmiBounce      @relation(fields: [bounceId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  customer             Customer       @relation(fields: [customerId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  paymentMethod        PaymentMethod? @relation(fields: [paymentMethodId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  recordedBy           User?          @relation("BouncePaymentRecordedBy", fields: [recordedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([bounceId])
+  @@index([customerId])
+  @@index([paymentDate])
+  @@map("bounce_payments")
+}
+
+// 10. audit_logs
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String?  @map("user_id") @db.Uuid
+  action     String   @db.VarChar(80)
+  entityType String   @map("entity_type") @db.VarChar(60)
+  entityId   String?  @map("entity_id") @db.VarChar(64)
+  details    Json?    @db.JsonB
+  ipAddress  String?  @map("ip_address") @db.VarChar(64)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([userId])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// 11. customer_documents (Encrypted private file metadata — no binary blobs in DB)
+model CustomerDocument {
+  id            String       @id @default(uuid()) @db.Uuid
+  customerId    String       @map("customer_id") @db.Uuid
+  documentType  DocumentType @map("document_type")
+  documentLabel String?      @map("document_label") @db.VarChar(60)
+  fileName      String       @map("file_name") @db.VarChar(255)
+  storageKey    String       @unique @map("storage_key") @db.VarChar(255)
+  mimeType      String       @map("mime_type") @db.VarChar(100)
+  fileSize      Int          @map("file_size")
+  encryptionAlg String       @default("aes-256-gcm") @map("encryption_alg") @db.VarChar(32)
+  uploadedById  String?      @map("uploaded_by") @db.Uuid
+  uploadedAt    DateTime     @default(now()) @map("uploaded_at") @db.Timestamptz(6)
+  updatedAt     DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  customer      Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  uploadedBy    User?        @relation("DocumentUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([customerId])
+  @@index([customerId, documentType])
+  @@index([uploadedAt])
+  @@map("customer_documents")
+}

@@ -1,13 +1,13 @@
 const express = require('express');
 const { prisma, toNumber, toDateStr } = require('../db/prisma');
-const { authenticate } = require('../middleware/auth');
+const { authenticate, requireTenant } = require('../middleware/auth');
 const { asyncHandler } = require('../utils/errors');
 const { roundCurrency, getTodayDateString, calculateOverdueDays } = require('../utils/emiMath');
 const { syncOverdueInstallments } = require('../services/emiService');
 const { getIncrementalCharge, getRowOutstanding } = require('../services/bounceService');
 
 const router = express.Router();
-router.use(authenticate);
+router.use(authenticate, requireTenant);
 
 function getLastNMonths(count = 6) {
   const result = [];
@@ -24,8 +24,9 @@ function getLastNMonths(count = 6) {
 // GET /api/dashboard/statistics (8 summary cards + additional metrics)
 router.get(
   '/statistics',
-  asyncHandler(async (_req, res) => {
-    await syncOverdueInstallments(prisma);
+  asyncHandler(async (req, res) => {
+    const tenantId = req.tenantId;
+    await syncOverdueInstallments(prisma, tenantId);
 
     const [
       totalCustomers,
@@ -36,15 +37,16 @@ router.get(
       bounces,
       bouncePayments,
     ] = await Promise.all([
-      prisma.customer.count(),
-      prisma.device.count(),
-      prisma.emiAccount.count(),
+      prisma.customer.count({ where: { tenantId } }),
+      prisma.device.count({ where: { tenantId } }),
+      prisma.emiAccount.count({ where: { tenantId } }),
       prisma.emiInstallment.findMany({
+        where: { tenantId },
         select: { customerId: true, emiAmount: true, paidAmount: true, dueDate: true, paymentStatus: true },
       }),
-      prisma.emiPayment.findMany({ select: { amount: true, paymentDate: true } }),
+      prisma.emiPayment.findMany({ where: { tenantId }, select: { amount: true, paymentDate: true } }),
       prisma.emiBounce.findMany({
-        where: { status: { not: 'Reversed' } },
+        where: { tenantId, status: { not: 'Reversed' } },
         select: {
           customerId: true,
           bounceAmount: true,
@@ -54,9 +56,10 @@ router.get(
           paidAmount: true,
           waivedAmount: true,
           status: true,
+          bouncePayments: { select: { amount: true } },
         },
       }),
-      prisma.bouncePayment.aggregate({ _sum: { amount: true } }),
+      prisma.bouncePayment.aggregate({ where: { tenantId }, _sum: { amount: true } }),
     ]);
 
     const today = getTodayDateString();
@@ -153,12 +156,12 @@ router.get(
 router.get(
   '/overdue-customers',
   asyncHandler(async (req, res) => {
-    await syncOverdueInstallments(prisma);
+    await syncOverdueInstallments(prisma, req.tenantId);
     const minDays = Math.max(0, Number(req.query.minDays || 15));
     const today = getTodayDateString();
 
     const overdueInsts = await prisma.emiInstallment.findMany({
-      where: { paymentStatus: 'Overdue' },
+      where: { tenantId: req.tenantId, paymentStatus: 'Overdue' },
       include: {
         customer: { select: { id: true, customerCode: true, fullName: true, phone: true } },
         emiAccount: { include: { device: { select: { deviceName: true, imei: true } } } },
@@ -208,7 +211,8 @@ router.get(
 router.get(
   '/monthly-collections',
   asyncHandler(async (req, res) => {
-    await syncOverdueInstallments(prisma);
+    const tenantId = req.tenantId;
+    await syncOverdueInstallments(prisma, tenantId);
     const months = Math.min(12, Math.max(3, Number(req.query.months || 6)));
     const buckets = getLastNMonths(months);
     const startKey = `${buckets[0].key}-01`;
@@ -216,14 +220,15 @@ router.get(
 
     const [emiPayments, installments, bounces, accounts, paymentMethods] = await Promise.all([
       prisma.emiPayment.findMany({
-        where: { paymentDate: { gte: startDate } },
+        where: { tenantId, paymentDate: { gte: startDate } },
         select: { amount: true, paymentDate: true, paymentMethod: { select: { name: true } } },
       }),
       prisma.emiInstallment.findMany({
+        where: { tenantId },
         select: { emiAmount: true, paidAmount: true, dueDate: true, paymentStatus: true },
       }),
       prisma.emiBounce.findMany({
-        where: { bounceDate: { gte: startDate }, status: { not: 'Reversed' } },
+        where: { tenantId, bounceDate: { gte: startDate }, status: { not: 'Reversed' } },
         select: {
           bounceDate: true,
           bounceAmount: true,
@@ -233,13 +238,15 @@ router.get(
           paidAmount: true,
           waivedAmount: true,
           status: true,
+          bouncePayments: { select: { amount: true } },
         },
       }),
       prisma.emiAccount.findMany({
-        where: { startDate: { gte: startDate } },
+        where: { tenantId, startDate: { gte: startDate } },
         select: { startDate: true, downPayment: true, devicePrice: true },
       }),
       prisma.emiPayment.findMany({
+        where: { tenantId },
         select: { amount: true, paymentMethod: { select: { name: true } } },
       }),
     ]);

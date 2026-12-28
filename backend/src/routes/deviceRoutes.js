@@ -1,12 +1,12 @@
 const express = require('express');
 const { z } = require('zod');
 const { prisma, toNumber, logAudit } = require('../db/prisma');
-const { authenticate } = require('../middleware/auth');
+const { authenticate, requireTenant } = require('../middleware/auth');
 const { AppError, asyncHandler } = require('../utils/errors');
 const { checkDuplicateImei } = require('../services/emiService');
 
 const router = express.Router();
-router.use(authenticate);
+router.use(authenticate, requireTenant);
 
 const deviceSchema = z.object({
   customerId: z.string().uuid(),
@@ -22,7 +22,7 @@ router.get(
     const imei = String(req.query.imei || '').trim();
     const excludeDeviceId = req.query.excludeDeviceId ? String(req.query.excludeDeviceId) : null;
     if (!imei) return res.json({ success: true, data: { exists: false, existing: null } });
-    const existing = await checkDuplicateImei(prisma, imei, excludeDeviceId);
+    const existing = await checkDuplicateImei(prisma, req.tenantId, imei, excludeDeviceId);
     res.json({ success: true, data: { exists: Boolean(existing), existing } });
   })
 );
@@ -31,17 +31,20 @@ router.get(
   '/',
   asyncHandler(async (req, res) => {
     const search = String(req.query.search || '').trim();
-    const where = search
-      ? {
-          OR: [
-            { deviceName: { contains: search, mode: 'insensitive' } },
-            { imei: { contains: search, mode: 'insensitive' } },
-            { customer: { fullName: { contains: search, mode: 'insensitive' } } },
-            { customer: { loanId: { contains: search, mode: 'insensitive' } } },
-            { customer: { phone: { contains: search, mode: 'insensitive' } } },
-          ],
-        }
-      : {};
+    const where = {
+      tenantId: req.tenantId,
+      ...(search
+        ? {
+            OR: [
+              { deviceName: { contains: search, mode: 'insensitive' } },
+              { imei: { contains: search, mode: 'insensitive' } },
+              { customer: { fullName: { contains: search, mode: 'insensitive' } } },
+              { customer: { loanId: { contains: search, mode: 'insensitive' } } },
+              { customer: { phone: { contains: search, mode: 'insensitive' } } },
+            ],
+          }
+        : {}),
+    };
 
     const devices = await prisma.device.findMany({
       where,
@@ -78,15 +81,21 @@ router.post(
   asyncHandler(async (req, res) => {
     const data = deviceSchema.parse(req.body);
     const created = await prisma.$transaction(async (tx) => {
-      const dup = await checkDuplicateImei(tx, data.imei);
+      const cust = await tx.customer.findFirst({
+        where: { id: data.customerId, tenantId: req.tenantId },
+        select: { id: true },
+      });
+      if (!cust) throw new AppError(404, 'Customer not found');
+      const dup = await checkDuplicateImei(tx, req.tenantId, data.imei);
       if (dup) {
         throw new AppError(409, `Duplicate IMEI ${data.imei} is already registered to ${dup.customer_name}.`, {
           code: 'DUPLICATE_IMEI',
           details: dup,
         });
       }
-      const device = await tx.device.create({ data });
+      const device = await tx.device.create({ data: { ...data, tenantId: req.tenantId } });
       await logAudit(tx, {
+        tenantId: req.tenantId,
         userId: req.user.id,
         action: 'CREATE_DEVICE',
         entityType: 'device',
@@ -106,11 +115,11 @@ router.put(
     const id = req.params.id;
     const data = deviceSchema.partial().parse(req.body);
     await prisma.$transaction(async (tx) => {
-      const existing = await tx.device.findUnique({ where: { id } });
+      const existing = await tx.device.findFirst({ where: { id, tenantId: req.tenantId } });
       if (!existing) throw new AppError(404, 'Device not found');
       const nextImei = data.imei ? data.imei.trim() : existing.imei;
       if (nextImei !== existing.imei) {
-        const dup = await checkDuplicateImei(tx, nextImei, id);
+        const dup = await checkDuplicateImei(tx, req.tenantId, nextImei, id);
         if (dup) throw new AppError(409, `Duplicate IMEI ${nextImei} already exists.`, { code: 'DUPLICATE_IMEI' });
       }
       await tx.device.update({
@@ -130,7 +139,9 @@ router.put(
 router.delete(
   '/:id',
   asyncHandler(async (req, res) => {
-    await prisma.device.delete({ where: { id: req.params.id } });
+    const existing = await prisma.device.findFirst({ where: { id: req.params.id, tenantId: req.tenantId } });
+    if (!existing) throw new AppError(404, 'Device not found');
+    await prisma.device.delete({ where: { id: existing.id } });
     res.json({ success: true, message: 'Device deleted' });
   })
 );

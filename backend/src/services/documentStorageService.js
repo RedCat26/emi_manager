@@ -26,13 +26,20 @@ function getEncryptionKey() {
   if (raw && /^[0-9a-fA-F]{64}$/.test(raw)) {
     return Buffer.from(raw, 'hex');
   }
-  // Derive deterministic 256-bit key from configured secret / fallback dev secret
   return crypto.createHash('sha256').update(raw || env.jwt.secret).digest();
 }
 
-function ensureStorageDir() {
-  if (!fs.existsSync(STORAGE_ROOT)) {
-    fs.mkdirSync(STORAGE_ROOT, { recursive: true, mode: 0o700 });
+function validateTenantIdSegment(tenantId) {
+  const val = String(tenantId || '').trim();
+  if (!/^[a-f0-9-]{36}$/i.test(val)) {
+    throw new AppError(400, 'Invalid tenant storage context', { code: 'INVALID_TENANT_STORAGE' });
+  }
+  return val;
+}
+
+function ensureStorageDir(dir = STORAGE_ROOT) {
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
 }
 
@@ -43,11 +50,7 @@ function sanitizeDisplayFileName(originalName) {
 
 function detectMimeFromMagicBytes(buffer) {
   if (!buffer || buffer.length < 4) return null;
-  // JPEG: FF D8 FF
-  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
-    return 'image/jpeg';
-  }
-  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'image/jpeg';
   if (
     buffer.length >= 8 &&
     buffer[0] === 0x89 &&
@@ -57,10 +60,7 @@ function detectMimeFromMagicBytes(buffer) {
   ) {
     return 'image/png';
   }
-  // PDF: %PDF-
-  if (buffer.slice(0, 5).toString('ascii') === '%PDF-') {
-    return 'application/pdf';
-  }
+  if (buffer.slice(0, 5).toString('ascii') === '%PDF-') return 'application/pdf';
   return null;
 }
 
@@ -98,12 +98,38 @@ function validateUploadedFile({ file, documentType }) {
   };
 }
 
-function resolveSafePath(storageKey) {
-  const safeBase = path.basename(String(storageKey || ''));
-  if (!safeBase || safeBase !== storageKey || !/^[a-f0-9-]+\.enc$/i.test(safeBase)) {
+/**
+ * Resolves a tenant-scoped encrypted file path safely (blocks traversal).
+ * Supports both new `<tenantId>/<uuid>.enc` keys and legacy `<uuid>.enc` keys.
+ */
+function resolveSafePath(storageKey, expectedTenantId = null) {
+  const keyStr = String(storageKey || '').replace(/\\/g, '/');
+
+  // New tenant-scoped key: "<uuid>/<uuid>.enc"
+  if (keyStr.includes('/')) {
+    const parts = keyStr.split('/');
+    if (parts.length !== 2) {
+      throw new AppError(400, 'Invalid document storage key', { code: 'INVALID_STORAGE_KEY' });
+    }
+    const [keyTenantId, filePart] = parts;
+    if (!/^[a-f0-9-]{36}$/i.test(keyTenantId) || !/^[a-f0-9-]+\.enc$/i.test(filePart)) {
+      throw new AppError(400, 'Invalid document storage key', { code: 'INVALID_STORAGE_KEY' });
+    }
+    if (expectedTenantId && keyTenantId.toLowerCase() !== String(expectedTenantId).toLowerCase()) {
+      throw new AppError(403, 'Cross-tenant document access denied', { code: 'FORBIDDEN' });
+    }
+    const fullPath = path.resolve(STORAGE_ROOT, keyTenantId, filePart);
+    if (!fullPath.startsWith(STORAGE_ROOT + path.sep)) {
+      throw new AppError(400, 'Forbidden storage path', { code: 'INVALID_STORAGE_KEY' });
+    }
+    return fullPath;
+  }
+
+  // Legacy flat key: "<uuid>.enc" (only read/deleted after DB tenantId match is verified)
+  if (!/^[a-f0-9-]+\.enc$/i.test(keyStr)) {
     throw new AppError(400, 'Invalid document storage key', { code: 'INVALID_STORAGE_KEY' });
   }
-  const fullPath = path.resolve(STORAGE_ROOT, safeBase);
+  const fullPath = path.resolve(STORAGE_ROOT, keyStr);
   if (!fullPath.startsWith(STORAGE_ROOT + path.sep)) {
     throw new AppError(400, 'Forbidden storage path', { code: 'INVALID_STORAGE_KEY' });
   }
@@ -111,10 +137,13 @@ function resolveSafePath(storageKey) {
 }
 
 /**
- * Encrypts buffer with AES-256-GCM and writes [IV (12B) | AuthTag (16B) | Ciphertext] to private disk.
+ * Encrypts buffer with AES-256-GCM and saves inside tenant-isolated private folder.
  */
-function saveEncryptedBuffer(buffer) {
-  ensureStorageDir();
+function saveEncryptedBuffer(buffer, tenantId) {
+  const safeTenant = validateTenantIdSegment(tenantId);
+  const tenantDir = path.resolve(STORAGE_ROOT, safeTenant);
+  ensureStorageDir(tenantDir);
+
   const key = getEncryptionKey();
   const iv = crypto.randomBytes(IV_LENGTH);
   const cipher = crypto.createCipheriv(ALGORITHM, key, iv);
@@ -122,18 +151,16 @@ function saveEncryptedBuffer(buffer) {
   const authTag = cipher.getAuthTag();
   const payload = Buffer.concat([iv, authTag, encrypted]);
 
-  const storageKey = `${crypto.randomUUID()}.enc`;
-  const targetPath = resolveSafePath(storageKey);
+  const fileName = `${crypto.randomUUID()}.enc`;
+  const storageKey = `${safeTenant}/${fileName}`;
+  const targetPath = resolveSafePath(storageKey, safeTenant);
   fs.writeFileSync(targetPath, payload, { mode: 0o600 });
 
   return { storageKey, encryptionAlg: ALGORITHM };
 }
 
-/**
- * Reads and decrypts a stored AES-256-GCM document from private disk.
- */
-function readDecryptedBuffer(storageKey) {
-  const targetPath = resolveSafePath(storageKey);
+function readDecryptedBuffer(storageKey, expectedTenantId = null) {
+  const targetPath = resolveSafePath(storageKey, expectedTenantId);
   if (!fs.existsSync(targetPath)) {
     throw new AppError(404, 'Encrypted document file was not found in private storage.', {
       code: 'STORAGE_FILE_MISSING',
@@ -154,9 +181,9 @@ function readDecryptedBuffer(storageKey) {
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
 }
 
-function removeEncryptedFile(storageKey) {
+function removeEncryptedFile(storageKey, expectedTenantId = null) {
   try {
-    const targetPath = resolveSafePath(storageKey);
+    const targetPath = resolveSafePath(storageKey, expectedTenantId);
     if (fs.existsSync(targetPath)) {
       fs.unlinkSync(targetPath);
     }

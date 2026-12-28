@@ -2,7 +2,7 @@ const express = require('express');
 const { z } = require('zod');
 const { prisma, toNumber, toDateStr, logAudit } = require('../db/prisma');
 const env = require('../config/env');
-const { authenticate } = require('../middleware/auth');
+const { authenticate, requireTenant } = require('../middleware/auth');
 const { AppError, asyncHandler } = require('../utils/errors');
 const { buildWhatsAppUrl, roundCurrency, parseDateUTC, computeInstallmentStatus } = require('../utils/emiMath');
 const {
@@ -15,7 +15,7 @@ const {
 } = require('../services/emiService');
 
 const router = express.Router();
-router.use(authenticate);
+router.use(authenticate, requireTenant);
 
 const createEmiAccountSchema = z.object({
   customerId: z.string().uuid(),
@@ -27,9 +27,9 @@ const createEmiAccountSchema = z.object({
   startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   durationMonths: z.coerce.number().int().min(1).max(120),
   dueDay: z.coerce.number().int().min(1).max(31),
-  initialBounceAmount: z.coerce.number().min(0).default(100),
-  additionalBounceAmount: z.coerce.number().min(0).default(100),
-  bounceIntervalDays: z.coerce.number().int().min(1).max(365).default(15),
+  initialBounceAmount: z.coerce.number().min(0).optional(),
+  additionalBounceAmount: z.coerce.number().min(0).optional().default(0),
+  bounceIntervalDays: z.coerce.number().int().min(0).max(365).optional().default(0),
   maximumBounceAmount: z.preprocess((v) => (v === '' || v === undefined ? null : v), z.coerce.number().min(0).nullable().optional()),
   partialPaymentPolicy: z.enum(['CHARGE_IF_UNPAID', 'SKIP_IF_PARTIAL', 'PROPORTIONAL']).optional().default('CHARGE_IF_UNPAID'),
   notes: z.string().trim().max(1000).optional().nullable(),
@@ -37,8 +37,8 @@ const createEmiAccountSchema = z.object({
 
 const bounceConfigSchema = z.object({
   initialBounceAmount: z.coerce.number().min(0),
-  additionalBounceAmount: z.coerce.number().min(0),
-  bounceIntervalDays: z.coerce.number().int().min(1).max(365),
+  additionalBounceAmount: z.coerce.number().min(0).optional().default(0),
+  bounceIntervalDays: z.coerce.number().int().min(0).max(365).optional().default(0),
   maximumBounceAmount: z.preprocess((v) => (v === '' || v === undefined ? null : v), z.coerce.number().min(0).nullable().optional()),
   partialPaymentPolicy: z.enum(['CHARGE_IF_UNPAID', 'SKIP_IF_PARTIAL', 'PROPORTIONAL']).optional().default('CHARGE_IF_UNPAID'),
 });
@@ -60,7 +60,7 @@ const recordPaymentSchema = z.object({
 });
 
 async function queryInstallments(req) {
-  await syncOverdueInstallments(prisma);
+  await syncOverdueInstallments(prisma, req.tenantId);
 
   const search = String(req.query.search || '').trim();
   const status = String(req.query.status || '').trim();
@@ -69,7 +69,7 @@ async function queryInstallments(req) {
   const page = Math.max(1, Number(req.query.page || 1));
   const limit = Math.min(100, Math.max(1, Number(req.query.limit || 20)));
 
-  const where = {};
+  const where = { tenantId: req.tenantId };
   if (['Paid', 'Partial', 'Pending', 'Overdue'].includes(status)) {
     where.paymentStatus = status;
   }
@@ -188,11 +188,11 @@ router.get('/installments', asyncHandler(async (req, res) => {
 router.get(
   '/accounts',
   asyncHandler(async (req, res) => {
-    await syncOverdueInstallments(prisma);
+    await syncOverdueInstallments(prisma, req.tenantId);
     const search = String(req.query.search || '').trim();
     const status = String(req.query.status || '').trim();
 
-    const where = {};
+    const where = { tenantId: req.tenantId };
     if (['Active', 'Completed', 'Closed'].includes(status)) where.status = status;
     if (search) {
       where.OR = [
@@ -260,7 +260,7 @@ router.get(
     const limit = Math.min(100, Math.max(1, Number(req.query.limit || 20)));
     const skip = (page - 1) * limit;
 
-    const where = {};
+    const where = { tenantId: req.tenantId };
     if (method) where.paymentMethod = { name: method };
     if (/^\d{4}-\d{2}$/.test(month)) {
       const [y, m] = month.split('-').map(Number);
@@ -327,10 +327,10 @@ router.post(
   asyncHandler(async (req, res) => {
     const data = createEmiAccountSchema.parse(req.body);
     const created = await prisma.$transaction(async (tx) => {
-      const cust = await tx.customer.findUnique({ where: { id: data.customerId } });
+      const cust = await tx.customer.findFirst({ where: { id: data.customerId, tenantId: req.tenantId } });
       if (!cust) throw new AppError(404, 'Customer not found');
 
-      const dup = await checkDuplicateImei(tx, data.imei);
+      const dup = await checkDuplicateImei(tx, req.tenantId, data.imei);
       if (dup) {
         throw new AppError(409, `Duplicate IMEI ${data.imei} is already registered to ${dup.customer_name}.`, {
           code: 'DUPLICATE_IMEI',
@@ -340,6 +340,7 @@ router.post(
 
       const device = await tx.device.create({
         data: {
+          tenantId: req.tenantId,
           customerId: data.customerId,
           deviceName: data.deviceName,
           imei: data.imei.trim(),
@@ -348,6 +349,7 @@ router.post(
       });
 
       const account = await createEmiAccountWithInstallmentsTx(tx, {
+        tenantId: req.tenantId,
         customerId: data.customerId,
         deviceId: device.id,
         devicePrice: data.devicePrice,
@@ -365,6 +367,7 @@ router.post(
       });
 
       await logAudit(tx, {
+        tenantId: req.tenantId,
         userId: req.user.id,
         action: 'CREATE_EMI_ACCOUNT',
         entityType: 'emi_account',
@@ -385,8 +388,9 @@ router.delete(
   '/payments/:paymentId',
   asyncHandler(async (req, res) => {
     const result = await prisma.$transaction(async (tx) => {
-      const reversed = await deleteEmiPaymentTx(tx, req.params.paymentId);
+      const reversed = await deleteEmiPaymentTx(tx, req.params.paymentId, req.tenantId);
       await logAudit(tx, {
+        tenantId: req.tenantId,
         userId: req.user.id,
         action: 'REVERSE_EMI_PAYMENT',
         entityType: 'emi_payment',
@@ -404,9 +408,9 @@ router.delete(
 router.get(
   '/:id',
   asyncHandler(async (req, res) => {
-    await syncOverdueInstallments(prisma);
-    const account = await prisma.emiAccount.findUnique({
-      where: { id: req.params.id },
+    await syncOverdueInstallments(prisma, req.tenantId);
+    const account = await prisma.emiAccount.findFirst({
+      where: { id: req.params.id, tenantId: req.tenantId },
       include: {
         customer: true,
         device: true,
@@ -471,8 +475,8 @@ router.post(
     const data = manualInstallmentSchema.parse(req.body);
 
     const created = await prisma.$transaction(async (tx) => {
-      const account = await tx.emiAccount.findUnique({
-        where: { id: emiAccountId },
+      const account = await tx.emiAccount.findFirst({
+        where: { id: emiAccountId, tenantId: req.tenantId },
         include: { installments: { orderBy: { installmentNumber: 'desc' }, take: 1 } },
       });
       if (!account) throw new AppError(404, 'EMI account not found');
@@ -482,6 +486,7 @@ router.post(
 
       const inst = await tx.emiInstallment.create({
         data: {
+          tenantId: req.tenantId,
           emiAccountId,
           customerId: account.customerId,
           installmentNumber: nextNum,
@@ -493,7 +498,7 @@ router.post(
       });
 
       const agg = await tx.emiInstallment.aggregate({
-        where: { emiAccountId },
+        where: { emiAccountId, tenantId: req.tenantId },
         _sum: { emiAmount: true },
       });
       await tx.emiAccount.update({
@@ -502,6 +507,7 @@ router.post(
       });
       await syncAccountStatusTx(tx, emiAccountId);
       await logAudit(tx, {
+        tenantId: req.tenantId,
         userId: req.user.id,
         action: 'ADD_INSTALLMENT',
         entityType: 'emi_installment',
@@ -524,7 +530,7 @@ router.put(
     const data = bounceConfigSchema.parse(req.body);
 
     const updated = await prisma.$transaction(async (tx) => {
-      const account = await tx.emiAccount.findUnique({ where: { id: emiAccountId } });
+      const account = await tx.emiAccount.findFirst({ where: { id: emiAccountId, tenantId: req.tenantId } });
       if (!account) throw new AppError(404, 'EMI account not found');
 
       const next = await tx.emiAccount.update({
@@ -542,6 +548,7 @@ router.put(
       });
 
       await logAudit(tx, {
+        tenantId: req.tenantId,
         userId: req.user.id,
         action: 'UPDATE_BOUNCE_CONFIG',
         entityType: 'emi_account',
@@ -585,8 +592,9 @@ router.post(
     const data = recordPaymentSchema.parse(req.body);
 
     const result = await prisma.$transaction(async (tx) => {
-      const recorded = await recordEmiPaymentTx(tx, { ...data, emiAccountId }, req.user.id);
+      const recorded = await recordEmiPaymentTx(tx, { ...data, emiAccountId, tenantId: req.tenantId }, req.user.id);
       await logAudit(tx, {
+        tenantId: req.tenantId,
         userId: req.user.id,
         action: 'RECORD_EMI_PAYMENT',
         entityType: 'emi_payment',

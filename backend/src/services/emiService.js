@@ -7,23 +7,24 @@ const {
   parseDateUTC,
 } = require('../utils/emiMath');
 const { AppError } = require('../utils/errors');
+const { getFixedBounceAmount } = require('./settingsService');
 
-async function nextCustomerCode(tx = prisma) {
-  const count = await tx.customer.count();
+async function nextCustomerCode(tx = prisma, tenantId) {
+  const count = await tx.customer.count({ where: { tenantId } });
   let seq = count + 1;
   while (true) {
     const code = `CUST-${String(seq).padStart(4, '0')}`;
-    const exists = await tx.customer.findUnique({ where: { customerCode: code }, select: { id: true } });
+    const exists = await tx.customer.findFirst({ where: { tenantId, customerCode: code }, select: { id: true } });
     if (!exists) return code;
     seq += 1;
   }
 }
 
-async function nextLoanId(tx = prisma) {
+async function nextLoanId(tx = prisma, tenantId) {
   const year = new Date().getUTCFullYear();
   const prefix = `EMI-${year}-`;
   const existing = await tx.customer.findMany({
-    where: { loanId: { startsWith: prefix } },
+    where: { tenantId, loanId: { startsWith: prefix } },
     select: { loanId: true },
   });
   let maxSeq = 0;
@@ -34,18 +35,18 @@ async function nextLoanId(tx = prisma) {
   let seq = maxSeq + 1;
   while (true) {
     const loanId = `${prefix}${String(seq).padStart(4, '0')}`;
-    const dup = await tx.customer.findUnique({ where: { loanId }, select: { id: true } });
+    const dup = await tx.customer.findFirst({ where: { tenantId, loanId }, select: { id: true } });
     if (!dup) return loanId;
     seq += 1;
   }
 }
 
-async function nextAccountCode(tx = prisma) {
-  const count = await tx.emiAccount.count();
+async function nextAccountCode(tx = prisma, tenantId) {
+  const count = await tx.emiAccount.count({ where: { tenantId } });
   let seq = count + 1;
   while (true) {
     const code = `EMI-${String(seq).padStart(4, '0')}`;
-    const exists = await tx.emiAccount.findUnique({ where: { accountCode: code }, select: { id: true } });
+    const exists = await tx.emiAccount.findFirst({ where: { tenantId, accountCode: code }, select: { id: true } });
     if (!exists) return code;
     seq += 1;
   }
@@ -85,11 +86,33 @@ async function resolvePaymentMethodId(tx, { paymentMethodId, paymentMethodName }
 /**
  * Idempotently syncs payment_status of installments when due_date has passed.
  */
-async function syncOverdueInstallments(client = prisma) {
+async function syncOverdueInstallments(client = prisma, tenantId = null) {
   const todayStr = getTodayDateString();
   const todayDate = parseDateUTC(todayStr);
 
-  // Mark unpaid/partial installments past due_date as Overdue
+  if (tenantId) {
+    await client.$executeRaw`
+      UPDATE "emi_installments"
+      SET "payment_status" = CASE
+        WHEN "paid_amount" + 0.009 >= "emi_amount" THEN 'Paid'::"InstallmentPaymentStatus"
+        WHEN "due_date" < ${todayDate}::date THEN 'Overdue'::"InstallmentPaymentStatus"
+        WHEN "paid_amount" > 0 THEN 'Partial'::"InstallmentPaymentStatus"
+        ELSE 'Pending'::"InstallmentPaymentStatus"
+      END,
+      "updated_at" = NOW()
+      WHERE "tenant_id" = ${tenantId}::uuid
+        AND "payment_status" <> (
+          CASE
+            WHEN "paid_amount" + 0.009 >= "emi_amount" THEN 'Paid'::"InstallmentPaymentStatus"
+            WHEN "due_date" < ${todayDate}::date THEN 'Overdue'::"InstallmentPaymentStatus"
+            WHEN "paid_amount" > 0 THEN 'Partial'::"InstallmentPaymentStatus"
+            ELSE 'Pending'::"InstallmentPaymentStatus"
+          END
+        )
+    `;
+    return;
+  }
+
   await client.$executeRaw`
     UPDATE "emi_installments"
     SET "payment_status" = CASE
@@ -129,9 +152,10 @@ async function syncAccountStatusTx(tx, emiAccountId) {
   }
 }
 
-async function checkDuplicateImei(client, imei, excludeDeviceId = null) {
+async function checkDuplicateImei(client, tenantId, imei, excludeDeviceId = null) {
   const existing = await client.device.findFirst({
     where: {
+      tenantId,
       imei: String(imei).trim(),
       ...(excludeDeviceId ? { id: { not: excludeDeviceId } } : {}),
     },
@@ -157,6 +181,8 @@ async function checkDuplicateImei(client, imei, excludeDeviceId = null) {
  * Creates an EMI account and auto-generates monthly installments inside a Prisma transaction.
  */
 async function createEmiAccountWithInstallmentsTx(tx, payload) {
+  const tenantId = payload.tenantId;
+  if (!tenantId) throw new AppError(500, 'Tenant context missing for EMI creation');
   const devicePrice = roundCurrency(payload.devicePrice);
   const downPayment = roundCurrency(payload.downPayment || 0);
   if (devicePrice <= 0) {
@@ -185,10 +211,16 @@ async function createEmiAccountWithInstallmentsTx(tx, payload) {
     financedAmount: remainingAmount,
   });
 
-  const accountCode = await nextAccountCode(tx);
+  const accountCode = await nextAccountCode(tx, tenantId);
+  const defaultFixedBounce = await getFixedBounceAmount(tx);
+  const fixedBounce =
+    payload.initialBounceAmount !== undefined && payload.initialBounceAmount !== null
+      ? roundCurrency(payload.initialBounceAmount)
+      : defaultFixedBounce;
 
   const account = await tx.emiAccount.create({
     data: {
+      tenantId,
       accountCode,
       customerId: payload.customerId,
       deviceId: payload.deviceId,
@@ -200,19 +232,10 @@ async function createEmiAccountWithInstallmentsTx(tx, payload) {
       startDate: parseDateUTC(payload.startDate),
       durationMonths,
       dueDay,
-      initialBounceAmount:
-        payload.initialBounceAmount !== undefined && payload.initialBounceAmount !== null
-          ? roundCurrency(payload.initialBounceAmount)
-          : 100,
-      additionalBounceAmount:
-        payload.additionalBounceAmount !== undefined && payload.additionalBounceAmount !== null
-          ? roundCurrency(payload.additionalBounceAmount)
-          : 100,
-      bounceIntervalDays: payload.bounceIntervalDays ? Number(payload.bounceIntervalDays) : 15,
-      maximumBounceAmount:
-        payload.maximumBounceAmount !== undefined && payload.maximumBounceAmount !== null && payload.maximumBounceAmount !== ''
-          ? roundCurrency(payload.maximumBounceAmount)
-          : null,
+      initialBounceAmount: fixedBounce,
+      additionalBounceAmount: 0,
+      bounceIntervalDays: 0,
+      maximumBounceAmount: fixedBounce,
       partialPaymentPolicy: payload.partialPaymentPolicy || 'CHARGE_IF_UNPAID',
       status: 'Active',
       notes: payload.notes || null,
@@ -222,6 +245,7 @@ async function createEmiAccountWithInstallmentsTx(tx, payload) {
   const today = getTodayDateString();
   await tx.emiInstallment.createMany({
     data: installments.map((inst) => ({
+      tenantId,
       emiAccountId: account.id,
       customerId: payload.customerId,
       installmentNumber: inst.installmentNumber,
@@ -249,6 +273,8 @@ async function createEmiAccountWithInstallmentsTx(tx, payload) {
  * inside a Prisma transaction. Bounce charges are NEVER inserted here.
  */
 async function recordEmiPaymentTx(tx, payload, recordedById) {
+  const tenantId = payload.tenantId;
+  if (!tenantId) throw new AppError(500, 'Tenant context missing for EMI payment');
   const amount = roundCurrency(payload.amount);
   if (amount <= 0) {
     throw new AppError(400, 'Payment amount must be greater than zero');
@@ -258,22 +284,22 @@ async function recordEmiPaymentTx(tx, payload, recordedById) {
   let targetInstallmentId = payload.installmentId || null;
 
   if (targetInstallmentId) {
-    const inst = await tx.emiInstallment.findUnique({
-      where: { id: targetInstallmentId },
+    const inst = await tx.emiInstallment.findFirst({
+      where: { id: targetInstallmentId, tenantId },
       select: { id: true, emiAccountId: true },
     });
     if (!inst) throw new AppError(404, 'EMI installment not found');
     emiAccountId = inst.emiAccountId;
   }
 
-  const account = await tx.emiAccount.findUnique({
-    where: { id: emiAccountId },
+  const account = await tx.emiAccount.findFirst({
+    where: { id: emiAccountId, tenantId },
     select: { id: true, customerId: true },
   });
   if (!account) throw new AppError(404, 'EMI account not found');
 
   const allInstallments = await tx.emiInstallment.findMany({
-    where: { emiAccountId },
+    where: { emiAccountId, tenantId },
     orderBy: { installmentNumber: 'asc' },
   });
 
@@ -337,6 +363,7 @@ async function recordEmiPaymentTx(tx, payload, recordedById) {
 
     const created = await tx.emiPayment.create({
       data: {
+        tenantId,
         emiAccountId,
         installmentId: inst.id,
         customerId: account.customerId,
@@ -371,8 +398,8 @@ async function recordEmiPaymentTx(tx, payload, recordedById) {
   };
 }
 
-async function deleteEmiPaymentTx(tx, paymentId) {
-  const payment = await tx.emiPayment.findUnique({ where: { id: paymentId } });
+async function deleteEmiPaymentTx(tx, paymentId, tenantId) {
+  const payment = await tx.emiPayment.findFirst({ where: { id: paymentId, tenantId } });
   if (!payment) throw new AppError(404, 'EMI payment not found');
 
   await tx.emiPayment.delete({ where: { id: paymentId } });

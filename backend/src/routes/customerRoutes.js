@@ -2,7 +2,7 @@ const express = require('express');
 const { z } = require('zod');
 const { prisma, toNumber, toDateStr, logAudit } = require('../db/prisma');
 const env = require('../config/env');
-const { authenticate } = require('../middleware/auth');
+const { authenticate, requireTenant } = require('../middleware/auth');
 const documentRoutes = require('./documentRoutes');
 const { removeEncryptedFile } = require('../services/documentStorageService');
 const { AppError, asyncHandler } = require('../utils/errors');
@@ -16,7 +16,7 @@ const {
 } = require('../services/emiService');
 
 const router = express.Router();
-router.use(authenticate);
+router.use(authenticate, requireTenant);
 
 // Nested secure document routes: /api/customers/:customerId/documents
 router.use('/:customerId/documents', documentRoutes);
@@ -65,9 +65,9 @@ const createCustomerSchema = z.object({
   startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'EMI start date must be YYYY-MM-DD'),
   durationMonths: z.coerce.number().int().min(1).max(120),
   dueDay: z.coerce.number().int().min(1).max(31),
-  initialBounceAmount: z.coerce.number().min(0).default(100),
-  additionalBounceAmount: z.coerce.number().min(0).default(100),
-  bounceIntervalDays: z.coerce.number().int().min(1).max(365).default(15),
+  initialBounceAmount: z.coerce.number().min(0).optional(),
+  additionalBounceAmount: z.coerce.number().min(0).optional().default(0),
+  bounceIntervalDays: z.coerce.number().int().min(0).max(365).optional().default(0),
   maximumBounceAmount: z.preprocess((v) => (v === '' || v === undefined ? null : v), z.coerce.number().min(0).nullable().optional()),
   partialPaymentPolicy: z.enum(['CHARGE_IF_UNPAID', 'SKIP_IF_PARTIAL', 'PROPORTIONAL']).optional().default('CHARGE_IF_UNPAID'),
   ...guarantorFieldsSchema,
@@ -208,6 +208,7 @@ router.get(
 
     const existing = await prisma.customer.findFirst({
       where: {
+        tenantId: req.tenantId,
         loanId: { equals: loanId, mode: 'insensitive' },
         ...(excludeCustomerId ? { id: { not: excludeCustomerId } } : {}),
       },
@@ -227,7 +228,7 @@ router.get(
 router.get(
   '/',
   asyncHandler(async (req, res) => {
-    await syncOverdueInstallments(prisma);
+    await syncOverdueInstallments(prisma, req.tenantId);
 
     const search = String(req.query.search || '').trim();
     const statusFilter = String(req.query.status || '').trim();
@@ -239,7 +240,7 @@ router.get(
     const page = Math.max(1, Number(req.query.page || 1));
     const limit = Math.min(100, Math.max(1, Number(req.query.limit || 10)));
 
-    const where = {};
+    const where = { tenantId: req.tenantId };
     if (search) {
       where.OR = [
         { loanId: { contains: search, mode: 'insensitive' } },
@@ -330,11 +331,11 @@ router.get(
 router.get(
   '/:id',
   asyncHandler(async (req, res) => {
-    await syncOverdueInstallments(prisma);
+    await syncOverdueInstallments(prisma, req.tenantId);
     const id = req.params.id;
 
-    const customer = await prisma.customer.findUnique({
-      where: { id },
+    const customer = await prisma.customer.findFirst({
+      where: { id, tenantId: req.tenantId },
       include: {
         devices: { orderBy: { createdAt: 'desc' } },
         emiAccounts: { orderBy: { createdAt: 'desc' }, include: { device: true } },
@@ -574,7 +575,7 @@ router.post(
     }
 
     const result = await prisma.$transaction(async (tx) => {
-      const dup = await checkDuplicateImei(tx, data.imei);
+      const dup = await checkDuplicateImei(tx, req.tenantId, data.imei);
       if (dup) {
         throw new AppError(
           409,
@@ -585,7 +586,7 @@ router.post(
 
       const manualLoanId = data.loanId.trim();
       const dupLoan = await tx.customer.findFirst({
-        where: { loanId: { equals: manualLoanId, mode: 'insensitive' } },
+        where: { tenantId: req.tenantId, loanId: { equals: manualLoanId, mode: 'insensitive' } },
         select: { id: true, loanId: true, fullName: true },
       });
       if (dupLoan) {
@@ -596,12 +597,13 @@ router.post(
         );
       }
 
-      const customerCode = await nextCustomerCode(tx);
+      const customerCode = await nextCustomerCode(tx, req.tenantId);
       const loanId = manualLoanId;
       const guarantorData = normalizeGuarantorInput(data);
 
       const customer = await tx.customer.create({
         data: {
+          tenantId: req.tenantId,
           customerCode,
           loanId,
           fullName: data.fullName,
@@ -615,6 +617,7 @@ router.post(
 
       const device = await tx.device.create({
         data: {
+          tenantId: req.tenantId,
           customerId: customer.id,
           deviceName: data.deviceName,
           imei: String(data.imei).trim(),
@@ -623,6 +626,7 @@ router.post(
       });
 
       const emiAccount = await createEmiAccountWithInstallmentsTx(tx, {
+        tenantId: req.tenantId,
         customerId: customer.id,
         deviceId: device.id,
         devicePrice: data.devicePrice,
@@ -640,6 +644,7 @@ router.post(
       });
 
       await logAudit(tx, {
+        tenantId: req.tenantId,
         userId: req.user.id,
         action: 'CREATE_CUSTOMER',
         entityType: 'customer',
@@ -666,7 +671,7 @@ router.put(
     const data = updateCustomerSchema.parse(req.body);
 
     await prisma.$transaction(async (tx) => {
-      const existing = await tx.customer.findUnique({ where: { id } });
+      const existing = await tx.customer.findFirst({ where: { id, tenantId: req.tenantId } });
       if (!existing) throw new AppError(404, 'Customer not found');
 
       let nextLoanIdValue = existing.loanId;
@@ -675,6 +680,7 @@ router.put(
         if (candidateLoanId.toLowerCase() !== existing.loanId.toLowerCase()) {
           const dupLoan = await tx.customer.findFirst({
             where: {
+              tenantId: req.tenantId,
               loanId: { equals: candidateLoanId, mode: 'insensitive' },
               id: { not: id },
             },
@@ -714,12 +720,12 @@ router.put(
       });
 
       if (data.deviceId && (data.deviceName || data.imei || data.devicePrice)) {
-        const dev = await tx.device.findFirst({ where: { id: data.deviceId, customerId: id } });
+        const dev = await tx.device.findFirst({ where: { id: data.deviceId, customerId: id, tenantId: req.tenantId } });
         if (!dev) throw new AppError(404, 'Device not found for this customer');
 
         const nextImei = data.imei ? String(data.imei).trim() : dev.imei;
         if (nextImei !== dev.imei) {
-          const dup = await checkDuplicateImei(tx, nextImei, dev.id);
+          const dup = await checkDuplicateImei(tx, req.tenantId, nextImei, dev.id);
           if (dup) {
             throw new AppError(409, `Duplicate IMEI registration blocked: IMEI ${nextImei} is already assigned to ${dup.customer_name}.`, {
               code: 'DUPLICATE_IMEI',
@@ -739,6 +745,7 @@ router.put(
       }
 
       await logAudit(tx, {
+        tenantId: req.tenantId,
         userId: req.user.id,
         action: 'UPDATE_CUSTOMER',
         entityType: 'customer',
@@ -761,7 +768,7 @@ router.put(
     const guarantorData = normalizeGuarantorInput(data);
 
     const updated = await prisma.$transaction(async (tx) => {
-      const existing = await tx.customer.findUnique({ where: { id } });
+      const existing = await tx.customer.findFirst({ where: { id, tenantId: req.tenantId } });
       if (!existing) throw new AppError(404, 'Customer not found');
 
       const cust = await tx.customer.update({
@@ -770,6 +777,7 @@ router.put(
       });
 
       await logAudit(tx, {
+        tenantId: req.tenantId,
         userId: req.user.id,
         action: 'UPDATE_GUARANTOR',
         entityType: 'customer',
@@ -802,14 +810,15 @@ router.delete(
   asyncHandler(async (req, res) => {
     const id = req.params.id;
     const storageKeysToRemove = await prisma.$transaction(async (tx) => {
-      const existing = await tx.customer.findUnique({
-        where: { id },
+      const existing = await tx.customer.findFirst({
+        where: { id, tenantId: req.tenantId },
         include: { documents: { select: { storageKey: true } } },
       });
       if (!existing) throw new AppError(404, 'Customer not found');
       const keys = existing.documents.map((d) => d.storageKey);
       await tx.customer.delete({ where: { id } });
       await logAudit(tx, {
+        tenantId: req.tenantId,
         userId: req.user.id,
         action: 'DELETE_CUSTOMER',
         entityType: 'customer',
@@ -819,7 +828,7 @@ router.delete(
       });
       return keys;
     });
-    for (const key of storageKeysToRemove) removeEncryptedFile(key);
+    for (const key of storageKeysToRemove) removeEncryptedFile(key, req.tenantId);
     res.json({ success: true, message: 'Customer deleted successfully' });
   })
 );

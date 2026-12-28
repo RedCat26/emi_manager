@@ -60,10 +60,10 @@ const EMPTY_FORM = {
   startDate: todayISO(),
   durationMonths: '12',
   dueDay: String(new Date().getDate()),
-  initialBounceAmount: '100',
-  additionalBounceAmount: '100',
-  bounceIntervalDays: '15',
-  maximumBounceAmount: '',
+  initialBounceAmount: '600',
+  additionalBounceAmount: '0',
+  bounceIntervalDays: '0',
+  maximumBounceAmount: '600',
   partialPaymentPolicy: 'CHARGE_IF_UNPAID',
 };
 
@@ -86,6 +86,7 @@ export default function CustomersPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [fixedBounceAmount, setFixedBounceAmount] = useState(600);
   const [saving, setSaving] = useState(false);
   const [imeiWarning, setImeiWarning] = useState(null);
   const [loanIdWarning, setLoanIdWarning] = useState(null);
@@ -131,6 +132,16 @@ export default function CustomersPage() {
   useEffect(() => {
     fetchCustomers();
   }, [fetchCustomers]);
+
+  useEffect(() => {
+    api
+      .get('/bounces/settings')
+      .then((res) => {
+        const amt = Number(res.data?.data?.fixedBounceAmount);
+        if (Number.isFinite(amt) && amt >= 0) setFixedBounceAmount(amt);
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (!modalOpen || !form.imei || form.imei.trim().length < 6) {
@@ -190,7 +201,15 @@ export default function CustomersPage() {
 
   const openAddModal = () => {
     setEditing(null);
-    setForm({ ...EMPTY_FORM, startDate: todayISO(), dueDay: String(new Date().getDate()) });
+    setForm({
+      ...EMPTY_FORM,
+      startDate: todayISO(),
+      dueDay: String(new Date().getDate()),
+      initialBounceAmount: String(fixedBounceAmount),
+      additionalBounceAmount: '0',
+      bounceIntervalDays: '0',
+      maximumBounceAmount: String(fixedBounceAmount),
+    });
     setImeiWarning(null);
     setLoanIdWarning(null);
     clearStagedDocs();
@@ -284,10 +303,10 @@ export default function CustomersPage() {
           startDate: form.startDate,
           durationMonths: Number(form.durationMonths),
           dueDay: Number(form.dueDay),
-          initialBounceAmount: Number(form.initialBounceAmount || 0),
-          additionalBounceAmount: Number(form.additionalBounceAmount || 0),
-          bounceIntervalDays: Number(form.bounceIntervalDays || 15),
-          maximumBounceAmount: form.maximumBounceAmount !== '' ? Number(form.maximumBounceAmount) : null,
+          initialBounceAmount: Number(form.initialBounceAmount || fixedBounceAmount),
+          additionalBounceAmount: 0,
+          bounceIntervalDays: 0,
+          maximumBounceAmount: Number(form.initialBounceAmount || fixedBounceAmount),
           partialPaymentPolicy: form.partialPaymentPolicy,
           ...guarantorPayload,
         });
@@ -779,41 +798,32 @@ export default function CustomersPage() {
               </div>
 
               <div className="pt-3 border-t border-dashed border-slate-200">
-                <h5 className="text-[11px] font-bold uppercase tracking-wider text-rose-600 mb-2.5">
-                  Automatic Bounce &amp; Overdue Charge Rules
+                <h5 className="text-[11px] font-bold uppercase tracking-wider text-rose-600 mb-2">
+                  Fixed EMI Bounce Charge Policy
                 </h5>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Initial Bounce (₹)</label>
-                    <input type="number" step="0.01" min="0" value={form.initialBounceAmount} onChange={(e) => setForm({ ...form, initialBounceAmount: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Fixed Bounce Charge per Overdue EMI (₹)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={form.initialBounceAmount}
+                      onChange={(e) => setForm({ ...form, initialBounceAmount: e.target.value, maximumBounceAmount: e.target.value })}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    />
                   </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Bounce Interval (Days)</label>
-                    <input type="number" min="1" max="365" value={form.bounceIntervalDays} onChange={(e) => setForm({ ...form, bounceIntervalDays: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Additional Bounce (₹)</label>
-                    <input type="number" step="0.01" min="0" value={form.additionalBounceAmount} onChange={(e) => setForm({ ...form, additionalBounceAmount: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Max Bounce Cap (₹)</label>
-                    <input type="number" step="0.01" min="0" placeholder="Optional" value={form.maximumBounceAmount} onChange={(e) => setForm({ ...form, maximumBounceAmount: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Partial-Pay Policy</label>
-                    <select value={form.partialPaymentPolicy} onChange={(e) => setForm({ ...form, partialPaymentPolicy: e.target.value })} className="w-full px-2 py-2 text-xs border border-slate-300 rounded-lg bg-white">
-                      <option value="CHARGE_IF_UNPAID">Charge if unpaid</option>
-                      <option value="SKIP_IF_PARTIAL">Skip if partial paid</option>
-                      <option value="PROPORTIONAL">Proportional</option>
-                    </select>
+                  <div className="flex items-end">
+                    <div className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600">
+                      Platform default configured by Super Admin: <strong className="text-rose-700">{formatCurrency(fixedBounceAmount)}</strong>
+                    </div>
                   </div>
                 </div>
                 <BounceSchedulePreview
-                  dueDate={form.startDate}
+                  fixedBounceAmount={fixedBounceAmount}
                   initialBounceAmount={form.initialBounceAmount}
-                  additionalBounceAmount={form.additionalBounceAmount}
-                  intervalDays={form.bounceIntervalDays}
-                  maximumBounceAmount={form.maximumBounceAmount}
                 />
               </div>
 

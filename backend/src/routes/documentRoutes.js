@@ -3,7 +3,7 @@ const multer = require('multer');
 const { z } = require('zod');
 const { prisma, logAudit } = require('../db/prisma');
 const env = require('../config/env');
-const { authenticate } = require('../middleware/auth');
+const { authenticate, requireTenant } = require('../middleware/auth');
 const { AppError, asyncHandler } = require('../utils/errors');
 const {
   validateUploadedFile,
@@ -13,7 +13,7 @@ const {
 } = require('../services/documentStorageService');
 
 const router = express.Router({ mergeParams: true });
-router.use(authenticate);
+router.use(authenticate, requireTenant);
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -56,11 +56,14 @@ router.get(
   '/',
   asyncHandler(async (req, res) => {
     const { customerId } = req.params;
-    const customer = await prisma.customer.findUnique({ where: { id: customerId }, select: { id: true } });
+    const customer = await prisma.customer.findFirst({
+      where: { id: customerId, tenantId: req.tenantId },
+      select: { id: true },
+    });
     if (!customer) throw new AppError(404, 'Customer not found');
 
     const docs = await prisma.customerDocument.findMany({
-      where: { customerId },
+      where: { customerId, tenantId: req.tenantId },
       include: { uploadedBy: { select: { name: true } } },
       orderBy: [{ documentType: 'asc' }, { uploadedAt: 'desc' }],
     });
@@ -78,7 +81,10 @@ router.post(
   upload.single('file'),
   asyncHandler(async (req, res) => {
     const { customerId } = req.params;
-    const customer = await prisma.customer.findUnique({ where: { id: customerId }, select: { id: true, customerCode: true } });
+    const customer = await prisma.customer.findFirst({
+      where: { id: customerId, tenantId: req.tenantId },
+      select: { id: true, customerCode: true },
+    });
     if (!customer) throw new AppError(404, 'Customer not found');
 
     const parsed = uploadBodySchema.parse({
@@ -87,13 +93,14 @@ router.post(
     });
 
     const validated = validateUploadedFile({ file: req.file, documentType: parsed.documentType });
-    const { storageKey, encryptionAlg } = saveEncryptedBuffer(req.file.buffer);
+    const { storageKey, encryptionAlg } = saveEncryptedBuffer(req.file.buffer, req.tenantId);
 
     let created;
     try {
       created = await prisma.$transaction(async (tx) => {
         const doc = await tx.customerDocument.create({
           data: {
+            tenantId: req.tenantId,
             customerId,
             documentType: parsed.documentType,
             documentLabel: parsed.documentLabel || null,
@@ -108,6 +115,7 @@ router.post(
         });
 
         await logAudit(tx, {
+          tenantId: req.tenantId,
           userId: req.user.id,
           action: 'UPLOAD_DOCUMENT',
           entityType: 'customer_document',
@@ -126,7 +134,7 @@ router.post(
         return doc;
       });
     } catch (err) {
-      removeEncryptedFile(storageKey);
+      removeEncryptedFile(storageKey, req.tenantId);
       throw err;
     }
 
@@ -146,14 +154,15 @@ router.get(
     const download = String(req.query.download || '') === '1' || String(req.query.download || '').toLowerCase() === 'true';
 
     const doc = await prisma.customerDocument.findFirst({
-      where: { id: documentId, customerId },
+      where: { id: documentId, customerId, tenantId: req.tenantId },
     });
     if (!doc) throw new AppError(404, 'Document not found for this customer');
 
-    const decrypted = readDecryptedBuffer(doc.storageKey);
+    const decrypted = readDecryptedBuffer(doc.storageKey, req.tenantId);
 
     if (download) {
       await logAudit(prisma, {
+        tenantId: req.tenantId,
         userId: req.user.id,
         action: 'DOWNLOAD_DOCUMENT',
         entityType: 'customer_document',
@@ -180,7 +189,7 @@ router.put(
   asyncHandler(async (req, res) => {
     const { customerId, documentId } = req.params;
     const existing = await prisma.customerDocument.findFirst({
-      where: { id: documentId, customerId },
+      where: { id: documentId, customerId, tenantId: req.tenantId },
     });
     if (!existing) throw new AppError(404, 'Document not found for this customer');
 
@@ -200,7 +209,7 @@ router.put(
 
     if (req.file) {
       validated = validateUploadedFile({ file: req.file, documentType: nextDocType });
-      newStorage = saveEncryptedBuffer(req.file.buffer);
+      newStorage = saveEncryptedBuffer(req.file.buffer, req.tenantId);
     }
 
     let updated;
@@ -226,6 +235,7 @@ router.put(
         });
 
         await logAudit(tx, {
+          tenantId: req.tenantId,
           userId: req.user.id,
           action: 'REPLACE_DOCUMENT',
           entityType: 'customer_document',
@@ -242,12 +252,12 @@ router.put(
         return doc;
       });
     } catch (err) {
-      if (newStorage) removeEncryptedFile(newStorage.storageKey);
+      if (newStorage) removeEncryptedFile(newStorage.storageKey, req.tenantId);
       throw err;
     }
 
     if (newStorage) {
-      removeEncryptedFile(existing.storageKey);
+      removeEncryptedFile(existing.storageKey, req.tenantId);
     }
 
     res.json({
@@ -264,13 +274,14 @@ router.delete(
   asyncHandler(async (req, res) => {
     const { customerId, documentId } = req.params;
     const existing = await prisma.customerDocument.findFirst({
-      where: { id: documentId, customerId },
+      where: { id: documentId, customerId, tenantId: req.tenantId },
     });
     if (!existing) throw new AppError(404, 'Document not found for this customer');
 
     await prisma.$transaction(async (tx) => {
       await tx.customerDocument.delete({ where: { id: existing.id } });
       await logAudit(tx, {
+        tenantId: req.tenantId,
         userId: req.user.id,
         action: 'DELETE_DOCUMENT',
         entityType: 'customer_document',
@@ -280,7 +291,7 @@ router.delete(
       });
     });
 
-    removeEncryptedFile(existing.storageKey);
+    removeEncryptedFile(existing.storageKey, req.tenantId);
 
     res.json({
       success: true,

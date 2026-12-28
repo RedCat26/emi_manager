@@ -6,6 +6,8 @@ const env = require('./config/env');
 const { prisma } = require('./db/prisma');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 
+const superAdminRoutes = require('./routes/superAdminRoutes');
+const helpRoutes = require('./routes/helpRoutes');
 const authRoutes = require('./routes/authRoutes');
 const customerRoutes = require('./routes/customerRoutes');
 const deviceRoutes = require('./routes/deviceRoutes');
@@ -36,7 +38,7 @@ if (env.nodeEnv !== 'test') {
 app.get('/api/health', async (_req, res) => {
   try {
     await prisma.$queryRaw`SELECT 1`;
-    res.json({ success: true, status: 'ok', database: 'postgresql-connected', timestamp: new Date().toISOString() });
+    res.json({ success: true, status: 'ok', database: 'postgresql-connected', multiTenant: true, timestamp: new Date().toISOString() });
   } catch (err) {
     res.status(503).json({
       success: false,
@@ -47,7 +49,16 @@ app.get('/api/health', async (_req, res) => {
   }
 });
 
+// Public Help, User Manual PDF & Support Contact Details
+app.use('/api/help', helpRoutes);
+
+// Dedicated Super Admin routes (isolated from business tenant routes)
+app.use('/api/super-admin', superAdminRoutes);
+
+// Auth routes (Business login, refresh, logout, me, tenant team users)
 app.use('/api/auth', authRoutes);
+
+// Business tenant-scoped routes (every route enforces authenticate + requireTenant)
 app.use('/api/customers', customerRoutes);
 app.use('/api/devices', deviceRoutes);
 app.use('/api/emi', emiRoutes);

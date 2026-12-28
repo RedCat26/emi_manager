@@ -1,10 +1,10 @@
 const express = require('express');
 const { prisma } = require('../db/prisma');
-const { authenticate, authorizeRoles } = require('../middleware/auth');
+const { authenticate, requireTenant, authorizeRoles } = require('../middleware/auth');
 const { asyncHandler } = require('../utils/errors');
 
 const router = express.Router();
-router.use(authenticate, authorizeRoles('admin'));
+router.use(authenticate, requireTenant, authorizeRoles('admin'));
 
 router.get(
   '/',
@@ -14,7 +14,10 @@ router.get(
     const skip = (page - 1) * limit;
     const entityType = String(req.query.entityType || '').trim();
 
-    const where = entityType ? { entityType } : {};
+    const where = {
+      tenantId: req.tenantId,
+      ...(entityType ? { entityType } : {}),
+    };
     const [total, items] = await Promise.all([
       prisma.auditLog.count({ where }),
       prisma.auditLog.findMany({

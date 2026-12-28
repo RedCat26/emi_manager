@@ -37,7 +37,8 @@ export default function CustomerDetailPage() {
   const [savingPay, setSavingPay] = useState(false);
 
   const [bounceModal, setBounceModal] = useState(false);
-  const [bounceForm, setBounceForm] = useState({ emiAccountId: '', emiDueDate: todayISO(), bounceDate: todayISO(), bounceAmount: '500', penaltyAmount: '0', bounceReason: 'Insufficient Funds', notes: '' });
+  const [fixedBounceAmount, setFixedBounceAmount] = useState(600);
+  const [bounceForm, setBounceForm] = useState({ emiAccountId: '', emiDueDate: todayISO(), bounceDate: todayISO(), bounceAmount: '600', penaltyAmount: '0', bounceReason: 'Fixed EMI bounce charge', notes: '' });
 
   const [deviceModal, setDeviceModal] = useState(false);
   const [deviceForm, setDeviceForm] = useState({ deviceName: '', imei: '', devicePrice: '', downPayment: '0', monthlyEmiAmount: '', startDate: todayISO(), durationMonths: '12', dueDay: String(new Date().getDate()), notes: '' });
@@ -77,6 +78,16 @@ export default function CustomerDetailPage() {
   }, [id, showToast]);
 
   useEffect(() => { loadCustomer(); }, [loadCustomer]);
+
+  useEffect(() => {
+    api
+      .get('/bounces/settings')
+      .then((res) => {
+        const amt = Number(res.data?.data?.fixedBounceAmount);
+        if (Number.isFinite(amt) && amt >= 0) setFixedBounceAmount(amt);
+      })
+      .catch(() => {});
+  }, []);
 
   const openPayModal = (inst) => {
     const remaining = Math.max(0, Number(inst.emi_amount) - Number(inst.paid_amount));
@@ -163,11 +174,12 @@ export default function CustomerDetailPage() {
 
   const openConfigModal = (acc) => {
     setConfigModal(acc);
+    const currentFixed = String(fixedBounceAmount);
     setConfigForm({
-      initialBounceAmount: String(acc.initial_bounce_amount ?? 100),
-      additionalBounceAmount: String(acc.additional_bounce_amount ?? 100),
-      bounceIntervalDays: String(acc.bounce_interval_days ?? 15),
-      maximumBounceAmount: acc.maximum_bounce_amount !== null && acc.maximum_bounce_amount !== undefined ? String(acc.maximum_bounce_amount) : '',
+      initialBounceAmount: String(acc.initial_bounce_amount ?? currentFixed),
+      additionalBounceAmount: '0',
+      bounceIntervalDays: '0',
+      maximumBounceAmount: String(acc.initial_bounce_amount ?? currentFixed),
       partialPaymentPolicy: acc.partial_payment_policy || 'CHARGE_IF_UNPAID',
     });
   };
@@ -176,10 +188,10 @@ export default function CustomerDetailPage() {
     e.preventDefault();
     try {
       await api.put(`/emi/${configModal.id}/bounce-config`, {
-        initialBounceAmount: Number(configForm.initialBounceAmount || 0),
-        additionalBounceAmount: Number(configForm.additionalBounceAmount || 0),
-        bounceIntervalDays: Number(configForm.bounceIntervalDays || 15),
-        maximumBounceAmount: configForm.maximumBounceAmount !== '' ? Number(configForm.maximumBounceAmount) : null,
+        initialBounceAmount: Number(configForm.initialBounceAmount || fixedBounceAmount),
+        additionalBounceAmount: 0,
+        bounceIntervalDays: 0,
+        maximumBounceAmount: Number(configForm.initialBounceAmount || fixedBounceAmount),
         partialPaymentPolicy: configForm.partialPaymentPolicy,
       });
       showToast('Bounce rules updated for future charges');
@@ -470,15 +482,13 @@ export default function CustomerDetailPage() {
                         <span>EMI: <strong>{formatCurrency(acc.monthly_emi_amount)}</strong> × {acc.duration_months}m (Due day {acc.due_day})</span>
                       </div>
                       <div className="text-[11px] text-rose-700 mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 bg-rose-50/70 px-2.5 py-1 rounded-lg border border-rose-100">
-                        <span>Initial Bounce: <strong>{formatCurrency(acc.initial_bounce_amount)}</strong></span>
-                        <span>Additional: <strong>{formatCurrency(acc.additional_bounce_amount)}</strong> / {acc.bounce_interval_days}d</span>
-                        {acc.maximum_bounce_amount !== null && <span>Max Cap: <strong>{formatCurrency(acc.maximum_bounce_amount)}</strong></span>}
+                        <span>Fixed Bounce Charge: <strong>{formatCurrency(fixedBounceAmount)}</strong> per overdue EMI (single charge, no recurring increase)</span>
                       </div>
                     </div>
                   </div>
                   <div className="no-print flex flex-col gap-1.5 shrink-0">
                     <button onClick={() => openConfigModal(acc)} className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg"><Settings2 className="w-3.5 h-3.5" /> Rules</button>
-                    <button onClick={() => { setBounceForm({ emiAccountId: acc.id, emiDueDate: todayISO(), bounceDate: todayISO(), bounceAmount: '500', penaltyAmount: '0', bounceReason: 'Insufficient Funds', notes: '' }); setBounceModal(true); }} className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs font-medium text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-lg"><AlertOctagon className="w-3.5 h-3.5" /> Bounce</button>
+                    <button onClick={() => { setBounceForm({ emiAccountId: acc.id, emiDueDate: todayISO(), bounceDate: todayISO(), bounceAmount: String(fixedBounceAmount), penaltyAmount: '0', bounceReason: 'Fixed EMI bounce charge', notes: '' }); setBounceModal(true); }} className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs font-medium text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-lg"><AlertOctagon className="w-3.5 h-3.5" /> Bounce</button>
                   </div>
                 </div>
               ))}
@@ -612,10 +622,10 @@ export default function CustomerDetailPage() {
               <h3 className="text-sm font-bold text-slate-900">Bounce &amp; Overdue Charge History</h3>
               {emiAccounts[0] && (
                 <button
-                  onClick={() => { setBounceForm({ emiAccountId: emiAccounts[0].id, emiDueDate: todayISO(), bounceDate: todayISO(), bounceAmount: '500', penaltyAmount: '0', bounceReason: 'Insufficient Funds', notes: '' }); setBounceModal(true); }}
+                  onClick={() => { setBounceForm({ emiAccountId: emiAccounts[0].id, emiDueDate: todayISO(), bounceDate: todayISO(), bounceAmount: String(fixedBounceAmount), penaltyAmount: '0', bounceReason: 'Fixed EMI bounce charge', notes: '' }); setBounceModal(true); }}
                   className="no-print inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-rose-600 text-white hover:bg-rose-700"
                 >
-                  <AlertOctagon className="w-3.5 h-3.5" /> Record Bounce
+                  <AlertOctagon className="w-3.5 h-3.5" /> Record Bounce ({formatCurrency(fixedBounceAmount)})
                 </button>
               )}
             </div>
@@ -724,26 +734,16 @@ export default function CustomerDetailPage() {
       <ConfirmDialog open={Boolean(reverseTarget)} onClose={() => setReverseTarget(null)} onConfirm={handleReversePayment} title="Reverse EMI Payment" message={reverseTarget ? `Reverse payment of ${formatCurrency(reverseTarget.amount)}?` : ''} confirmLabel="Reverse Payment" />
 
       {/* Edit Bounce Rules Modal */}
-      <Modal open={Boolean(configModal)} onClose={() => setConfigModal(null)} title={`Edit Bounce Rules — ${configModal?.account_code || ''}`} subtitle="Changes apply strictly to future charges." size="lg">
+      <Modal open={Boolean(configModal)} onClose={() => setConfigModal(null)} title={`Fixed Bounce Policy — ${configModal?.account_code || ''}`} subtitle="Platform uses a fixed single bounce charge per overdue EMI installment. Historical charges are never modified." size="md">
         <form onSubmit={handleSaveBounceConfig} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-            <div><label className="block text-[11px] font-semibold mb-1">Initial Bounce (₹)</label><input type="number" step="0.01" min="0" required value={configForm.initialBounceAmount} onChange={(e) => setConfigForm({ ...configForm, initialBounceAmount: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" /></div>
-            <div><label className="block text-[11px] font-semibold mb-1">Interval (Days)</label><input type="number" min="1" max="365" required value={configForm.bounceIntervalDays} onChange={(e) => setConfigForm({ ...configForm, bounceIntervalDays: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" /></div>
-            <div><label className="block text-[11px] font-semibold mb-1">Additional (₹)</label><input type="number" step="0.01" min="0" required value={configForm.additionalBounceAmount} onChange={(e) => setConfigForm({ ...configForm, additionalBounceAmount: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" /></div>
-            <div><label className="block text-[11px] font-semibold mb-1">Max Cap (₹)</label><input type="number" step="0.01" min="0" placeholder="Optional" value={configForm.maximumBounceAmount} onChange={(e) => setConfigForm({ ...configForm, maximumBounceAmount: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" /></div>
-            <div>
-              <label className="block text-[11px] font-semibold mb-1">Partial Policy</label>
-              <select value={configForm.partialPaymentPolicy} onChange={(e) => setConfigForm({ ...configForm, partialPaymentPolicy: e.target.value })} className="w-full px-2 py-2 text-xs border border-slate-300 rounded-lg bg-white">
-                <option value="CHARGE_IF_UNPAID">Charge if unpaid</option>
-                <option value="SKIP_IF_PARTIAL">Skip if partial</option>
-                <option value="PROPORTIONAL">Proportional</option>
-              </select>
-            </div>
+          <div>
+            <label className="block text-xs font-semibold mb-1">Fixed Bounce Charge per Overdue EMI (₹)</label>
+            <input type="number" step="0.01" min="0" required value={configForm.initialBounceAmount} onChange={(e) => setConfigForm({ ...configForm, initialBounceAmount: e.target.value, maximumBounceAmount: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
           </div>
-          <BounceSchedulePreview dueDate={configModal?.start_date} initialBounceAmount={configForm.initialBounceAmount} additionalBounceAmount={configForm.additionalBounceAmount} intervalDays={configForm.bounceIntervalDays} maximumBounceAmount={configForm.maximumBounceAmount} />
+          <BounceSchedulePreview fixedBounceAmount={fixedBounceAmount} initialBounceAmount={configForm.initialBounceAmount} />
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setConfigModal(null)} className="px-4 py-2 text-sm border border-slate-300 rounded-lg">Cancel</button>
-            <button type="submit" className="px-4 py-2 text-sm font-semibold bg-brand-600 text-white rounded-lg hover:bg-brand-700">Save Rules</button>
+            <button type="submit" className="px-4 py-2 text-sm font-semibold bg-brand-600 text-white rounded-lg hover:bg-brand-700">Save Policy</button>
           </div>
         </form>
       </Modal>

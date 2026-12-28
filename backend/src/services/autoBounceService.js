@@ -3,37 +3,43 @@ const {
   roundCurrency,
   getTodayDateString,
   parseDateUTC,
-  addDaysUTC,
   calculateOverdueDays,
-  computeBounceChargeForPeriod,
 } = require('../utils/emiMath');
 const { syncOverdueInstallments } = require('./emiService');
+const { getFixedBounceAmount } = require('./settingsService');
 
 /**
- * Idempotently evaluates all overdue unpaid/partially-paid EMI installments and
- * inserts automatic bounce charges for every completed bounce interval (default 15 days)
- * that has not yet been charged.
+ * FIXED EMI BOUNCE CHARGE PROCESSOR (default ₹600 per bounced EMI installment).
  *
- * Protected at THREE layers against duplicates:
- *   1. In-transaction lookup of existing (installmentId, chargePeriod) rows (even if Paid/Waived/Reversed)
- *   2. PostgreSQL partial UNIQUE index `emi_bounces_installment_charge_period_key`
- *   3. Graceful catch of Prisma P2002 unique violations
+ * Rules:
+ *   - Generates AT MOST ONE fixed bounce charge (default ₹600) per overdue unpaid/partially-paid installment.
+ *   - NO 15-day recurring increases. NO escalation based on overdue days.
+ *   - Never generates a charge if the installment is fully paid.
+ *   - Never duplicates or modifies existing historical bounce records (even after server restarts or cron re-runs).
+ *   - Calculates each overdue installment independently.
  */
 async function processOverdueBounceCharges({
   asOfDate = null,
   triggerSource = 'cron',
   triggeredByUserId = null,
   customerId = null,
+  tenantId = null,
 } = {}) {
   const todayStr = asOfDate && /^\d{4}-\d{2}-\d{2}$/.test(asOfDate) ? asOfDate : getTodayDateString();
   const todayDate = parseDateUTC(todayStr);
 
-  await syncOverdueInstallments(prisma);
+  await syncOverdueInstallments(prisma, tenantId);
+  const fixedBounceAmount = await getFixedBounceAmount(prisma);
 
   const overdueInstallments = await prisma.emiInstallment.findMany({
     where: {
       dueDate: { lt: todayDate },
+      ...(tenantId ? { tenantId } : {}),
       ...(customerId ? { customerId } : {}),
+      tenant: {
+        accountStatus: 'Active',
+        expiryDate: { gte: todayDate },
+      },
     },
     include: {
       emiAccount: true,
@@ -45,134 +51,109 @@ async function processOverdueBounceCharges({
   const summary = {
     asOfDate: todayStr,
     triggerSource,
+    fixedBounceAmount,
     evaluatedInstallments: 0,
     chargesCreated: 0,
     totalNewChargeAmount: 0,
     skippedDuplicates: 0,
+    skippedPaid: 0,
     createdIds: [],
   };
+
+  if (fixedBounceAmount <= 0) {
+    return summary;
+  }
 
   for (const inst of overdueInstallments) {
     const emiAmount = toNumber(inst.emiAmount);
     const paidAmount = toNumber(inst.paidAmount);
     if (paidAmount + 0.009 >= emiAmount) {
-      continue; // Fully paid: stop further bounce charges
+      summary.skippedPaid += 1;
+      continue; // Fully paid: do not generate a bounce charge
     }
 
-    const account = inst.emiAccount;
-    const intervalDays = Math.max(1, Number(account.bounceIntervalDays || 15));
     const dueDateStr = toDateStr(inst.dueDate);
     const overdueDays = calculateOverdueDays(dueDateStr, todayStr);
-    const eligiblePeriods = Math.floor(overdueDays / intervalDays);
-
-    if (eligiblePeriods < 1) {
-      continue;
-    }
+    if (overdueDays < 1) continue;
 
     summary.evaluatedInstallments += 1;
 
     await prisma.$transaction(async (tx) => {
-      // Re-read installment balance inside transaction to avoid race with payment
+      // Re-verify inside transaction to prevent races with concurrent payments
       const freshInst = await tx.emiInstallment.findUnique({ where: { id: inst.id } });
       if (!freshInst || toNumber(freshInst.paidAmount) + 0.009 >= toNumber(freshInst.emiAmount)) {
+        summary.skippedPaid += 1;
         return;
       }
 
-      const existingAutoBounces = await tx.emiBounce.findMany({
-        where: { installmentId: inst.id, chargePeriod: { not: null } },
-        orderBy: { chargePeriod: 'asc' },
+      // Check if ANY bounce charge (historical or fixed auto-charge) already exists for this installment
+      // (Never duplicate existing historical records or previously generated fixed charges)
+      const existingBounce = await tx.emiBounce.findFirst({
+        where: {
+          installmentId: inst.id,
+          OR: [{ chargePeriod: 1 }, { status: { not: 'Reversed' } }],
+        },
+        select: { id: true },
       });
 
-      const existingPeriods = new Set(existingAutoBounces.map((b) => b.chargePeriod));
-      let runningTotal = roundCurrency(
-        existingAutoBounces
-          .filter((b) => b.status !== 'Reversed')
-          .reduce((s, b) => s + (toNumber(b.newBounceAmount) || toNumber(b.bounceAmount)), 0)
-      );
+      if (existingBounce) {
+        summary.skippedDuplicates += 1;
+        return;
+      }
 
-      for (let period = 1; period <= eligiblePeriods; period += 1) {
-        if (existingPeriods.has(period)) {
-          summary.skippedDuplicates += 1;
-          continue;
-        }
+      const chargeAmount = roundCurrency(fixedBounceAmount);
 
-        const calc = computeBounceChargeForPeriod({
-          period,
-          initialBounceAmount: toNumber(account.initialBounceAmount),
-          additionalBounceAmount: toNumber(account.additionalBounceAmount),
-          previousCumulative: runningTotal,
-          maximumBounceAmount:
-            account.maximumBounceAmount !== null && account.maximumBounceAmount !== undefined
-              ? toNumber(account.maximumBounceAmount)
-              : null,
-          emiAmount: toNumber(freshInst.emiAmount),
-          paidAmount: toNumber(freshInst.paidAmount),
-          partialPaymentPolicy: account.partialPaymentPolicy || 'CHARGE_IF_UNPAID',
+      try {
+        const created = await tx.emiBounce.create({
+          data: {
+            tenantId: inst.tenantId,
+            emiAccountId: inst.emiAccountId,
+            installmentId: inst.id,
+            customerId: inst.customerId,
+            deviceId: inst.emiAccount.deviceId,
+            emiDueDate: parseDateUTC(dueDateStr),
+            bounceDate: todayDate,
+            overdueDays,
+            chargePeriod: 1,
+            previousBounceAmount: 0,
+            newBounceAmount: chargeAmount,
+            bounceAmount: chargeAmount,
+            penaltyAmount: 0,
+            totalBounceAmount: chargeAmount,
+            paidAmount: 0,
+            waivedAmount: 0,
+            isAutoGenerated: true,
+            bounceReason: `Fixed EMI bounce charge (Installment #${inst.installmentNumber} overdue)`,
+            status: 'Pending',
+            notes: `Auto-generated fixed bounce charge (INR ${chargeAmount.toFixed(2)}) via ${triggerSource}. Single charge per overdue installment.`,
+          },
         });
 
-        if (calc.newCharge <= 0.009) {
-          continue;
-        }
+        await logAudit(tx, {
+          tenantId: inst.tenantId,
+          userId: triggeredByUserId,
+          action: 'AUTO_BOUNCE_CHARGE',
+          entityType: 'emi_bounce',
+          entityId: created.id,
+          details: {
+            triggerSource,
+            customerCode: inst.customer.customerCode,
+            installmentNumber: inst.installmentNumber,
+            dueDate: dueDateStr,
+            chargeDate: todayStr,
+            overdueDays,
+            fixedBounceAmount: chargeAmount,
+          },
+        });
 
-        const periodOverdueDays = period * intervalDays;
-        const chargeDateStr = addDaysUTC(dueDateStr, periodOverdueDays);
-        const label = period === 1 ? 'Initial' : 'Additional';
-
-        try {
-          const created = await tx.emiBounce.create({
-            data: {
-              emiAccountId: account.id,
-              installmentId: inst.id,
-              customerId: inst.customerId,
-              deviceId: account.deviceId,
-              emiDueDate: parseDateUTC(dueDateStr),
-              bounceDate: parseDateUTC(chargeDateStr),
-              overdueDays: periodOverdueDays,
-              chargePeriod: period,
-              previousBounceAmount: runningTotal,
-              newBounceAmount: calc.newCharge,
-              bounceAmount: calc.newCharge,
-              penaltyAmount: 0,
-              totalBounceAmount: calc.totalBounce,
-              paidAmount: 0,
-              waivedAmount: 0,
-              isAutoGenerated: true,
-              bounceReason: `${label} overdue bounce charge (${periodOverdueDays} days overdue, Period #${period})`,
-              status: 'Pending',
-              notes: `Auto-generated via ${triggerSource}. Interval: ${intervalDays} days. Policy: ${account.partialPaymentPolicy}.`,
-            },
-          });
-
-          await logAudit(tx, {
-            userId: triggeredByUserId,
-            action: 'AUTO_BOUNCE_CHARGE',
-            entityType: 'emi_bounce',
-            entityId: created.id,
-            details: {
-              triggerSource,
-              customerCode: inst.customer.customerCode,
-              installmentNumber: inst.installmentNumber,
-              dueDate: dueDateStr,
-              chargeDate: chargeDateStr,
-              overdueDays: periodOverdueDays,
-              chargePeriod: period,
-              previousBounceAmount: runningTotal,
-              newBounceAmount: calc.newCharge,
-              totalBounceAmount: calc.totalBounce,
-            },
-          });
-
-          runningTotal = calc.totalBounce;
-          existingPeriods.add(period);
-          summary.chargesCreated += 1;
-          summary.totalNewChargeAmount = roundCurrency(summary.totalNewChargeAmount + calc.newCharge);
-          summary.createdIds.push(created.id);
-        } catch (err) {
-          if (err && err.code === 'P2002') {
-            summary.skippedDuplicates += 1;
-          } else {
-            throw err;
-          }
+        summary.chargesCreated += 1;
+        summary.totalNewChargeAmount = roundCurrency(summary.totalNewChargeAmount + chargeAmount);
+        summary.createdIds.push(created.id);
+      } catch (err) {
+        if (err && err.code === 'P2002') {
+          summary.skippedDuplicates += 1;
+        } else {
+          throw err;
         }
       }
     });

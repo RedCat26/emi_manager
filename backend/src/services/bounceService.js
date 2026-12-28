@@ -2,6 +2,7 @@ const { toNumber } = require('../db/prisma');
 const { roundCurrency, computeBounceTotals, parseDateUTC } = require('../utils/emiMath');
 const { AppError } = require('../utils/errors');
 const { resolvePaymentMethodId } = require('./emiService');
+const { getFixedBounceAmount } = require('./settingsService');
 
 /**
  * Computes the incremental charge attributable to a single bounce row (excludes carried-forward previous amount).
@@ -28,17 +29,27 @@ function getRowOutstanding(bounceRow) {
 }
 
 async function createBounceTx(tx, payload) {
-  const account = await tx.emiAccount.findUnique({
-    where: { id: payload.emiAccountId },
+  const tenantId = payload.tenantId;
+  if (!tenantId) throw new AppError(500, 'Tenant context missing for bounce creation');
+  const account = await tx.emiAccount.findFirst({
+    where: { id: payload.emiAccountId, tenantId },
     select: { id: true, customerId: true, deviceId: true },
   });
   if (!account) throw new AppError(404, 'EMI account not found');
 
   let emiDueDate = payload.emiDueDate;
   if (payload.installmentId) {
-    const inst = await tx.emiInstallment.findUnique({ where: { id: payload.installmentId } });
+    const inst = await tx.emiInstallment.findFirst({ where: { id: payload.installmentId, tenantId } });
     if (!inst || inst.emiAccountId !== account.id) {
       throw new AppError(400, 'Installment does not belong to the selected EMI account');
+    }
+    // Prevent duplicate bounce charge for the same EMI installment
+    const existingForInst = await tx.emiBounce.findFirst({
+      where: { installmentId: inst.id, tenantId, status: { not: 'Reversed' } },
+      select: { id: true },
+    });
+    if (existingForInst) {
+      throw new AppError(409, `A bounce charge already exists for installment #${inst.installmentNumber}. Duplicate bounce charges are not allowed.`);
     }
     if (!emiDueDate) {
       emiDueDate = inst.dueDate.toISOString().slice(0, 10);
@@ -48,7 +59,11 @@ async function createBounceTx(tx, payload) {
     throw new AppError(400, 'EMI due date is required');
   }
 
-  const bounceAmount = roundCurrency(payload.bounceAmount);
+  const defaultFixedBounce = await getFixedBounceAmount(tx);
+  const bounceAmount =
+    payload.bounceAmount !== undefined && payload.bounceAmount !== null && payload.bounceAmount !== ''
+      ? roundCurrency(payload.bounceAmount)
+      : defaultFixedBounce;
   const penaltyAmount = roundCurrency(payload.penaltyAmount || 0);
   const { totalBounceAmount } = computeBounceTotals({ bounceAmount, penaltyAmount });
   const status = payload.status === 'Waived' ? 'Waived' : 'Pending';
@@ -56,6 +71,7 @@ async function createBounceTx(tx, payload) {
 
   const created = await tx.emiBounce.create({
     data: {
+      tenantId,
       emiAccountId: account.id,
       installmentId: payload.installmentId || null,
       customerId: account.customerId,
@@ -80,8 +96,8 @@ async function createBounceTx(tx, payload) {
   return { id: created.id, totalBounceAmount, status };
 }
 
-async function updateBounceTx(tx, bounceId, payload) {
-  const existing = await tx.emiBounce.findUnique({ where: { id: bounceId } });
+async function updateBounceTx(tx, bounceId, payload, tenantId) {
+  const existing = await tx.emiBounce.findFirst({ where: { id: bounceId, tenantId } });
   if (!existing) throw new AppError(404, 'Bounce record not found');
   if (existing.status === 'Reversed') {
     throw new AppError(400, 'Reversed bounce records cannot be edited');
@@ -136,8 +152,8 @@ async function updateBounceTx(tx, bounceId, payload) {
   return { id: bounceId, ...computed, totalBounceAmount: runningTotal };
 }
 
-async function waiveBounceTx(tx, bounceId, reason) {
-  const existing = await tx.emiBounce.findUnique({ where: { id: bounceId } });
+async function waiveBounceTx(tx, bounceId, reason, tenantId) {
+  const existing = await tx.emiBounce.findFirst({ where: { id: bounceId, tenantId } });
   if (!existing) throw new AppError(404, 'Bounce record not found');
   if (existing.status === 'Reversed') throw new AppError(400, 'Cannot waive a reversed bounce charge');
   if (existing.status === 'Paid') throw new AppError(400, 'Cannot waive an already paid bounce charge');
@@ -157,8 +173,8 @@ async function waiveBounceTx(tx, bounceId, reason) {
   return { id: bounceId, status: 'Waived', waivedAmount };
 }
 
-async function reverseBounceTx(tx, bounceId, reason) {
-  const existing = await tx.emiBounce.findUnique({ where: { id: bounceId } });
+async function reverseBounceTx(tx, bounceId, reason, tenantId) {
+  const existing = await tx.emiBounce.findFirst({ where: { id: bounceId, tenantId } });
   if (!existing) throw new AppError(404, 'Bounce record not found');
   if (existing.status === 'Reversed') throw new AppError(400, 'Bounce charge is already reversed');
   if (toNumber(existing.paidAmount) > 0.009) {
@@ -177,8 +193,8 @@ async function reverseBounceTx(tx, bounceId, reason) {
   return { id: bounceId, status: 'Reversed', reversedAmount: getIncrementalCharge(existing) };
 }
 
-async function recordBouncePaymentTx(tx, bounceId, payload, recordedById) {
-  const bounce = await tx.emiBounce.findUnique({ where: { id: bounceId } });
+async function recordBouncePaymentTx(tx, bounceId, payload, recordedById, tenantId) {
+  const bounce = await tx.emiBounce.findFirst({ where: { id: bounceId, tenantId } });
   if (!bounce) throw new AppError(404, 'Bounce record not found');
   if (bounce.status === 'Reversed') throw new AppError(400, 'Cannot record payment for a reversed bounce charge');
 
@@ -212,6 +228,7 @@ async function recordBouncePaymentTx(tx, bounceId, payload, recordedById) {
 
   const payment = await tx.bouncePayment.create({
     data: {
+      tenantId: bounce.tenantId,
       bounceId,
       customerId: bounce.customerId,
       paymentMethodId,

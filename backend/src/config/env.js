@@ -7,7 +7,11 @@ module.exports = {
   databaseUrl: process.env.DATABASE_URL || '',
   jwt: {
     secret: process.env.JWT_SECRET || 'dev_insecure_change_me_in_production_min_32_chars',
-    expiresIn: process.env.JWT_EXPIRES_IN || '24h',
+    refreshSecret:
+      process.env.JWT_REFRESH_SECRET ||
+      `${process.env.JWT_SECRET || 'dev_insecure_change_me_in_production_min_32_chars'}_refresh_key`,
+    expiresIn: process.env.JWT_EXPIRES_IN || '2h',
+    refreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d',
   },
   documents: {
     storageDir: process.env.DOCUMENTS_STORAGE_DIR || null,

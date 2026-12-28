@@ -9,6 +9,37 @@ const api = axios.create({
   },
 });
 
+let isRefreshing = false;
+let pendingQueue = [];
+
+function processQueue(error, newToken = null) {
+  pendingQueue.forEach((prom) => {
+    if (error) prom.reject(error);
+    else prom.resolve(newToken);
+  });
+  pendingQueue = [];
+}
+
+function clearAuthAndRedirect() {
+  const wasSuperAdmin = (() => {
+    try {
+      const u = JSON.parse(localStorage.getItem('emi_user') || 'null');
+      return u?.role === 'super_admin' || window.location.pathname.startsWith('/super-admin');
+    } catch {
+      return window.location.pathname.startsWith('/super-admin');
+    }
+  })();
+
+  localStorage.removeItem('emi_token');
+  localStorage.removeItem('emi_refresh_token');
+  localStorage.removeItem('emi_user');
+
+  const target = wasSuperAdmin ? '/super-admin/login' : '/login';
+  if (!window.location.pathname.includes('/login')) {
+    window.location.href = target;
+  }
+}
+
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('emi_token');
   if (token) {
@@ -19,12 +50,68 @@ api.interceptors.request.use((config) => {
 
 api.interceptors.response.use(
   (response) => response,
-  (error) => {
-    if (error.response?.status === 401 && !window.location.pathname.includes('/login')) {
-      localStorage.removeItem('emi_token');
-      localStorage.removeItem('emi_user');
-      window.location.href = '/login';
+  async (error) => {
+    const originalRequest = error.config;
+    const status = error.response?.status;
+    const code = error.response?.data?.code;
+    const url = originalRequest?.url || '';
+
+    // Never attempt refresh on login/refresh endpoints
+    const isAuthEndpoint =
+      url.includes('/auth/login') ||
+      url.includes('/auth/refresh') ||
+      url.includes('/super-admin/login');
+
+    // If account was deactivated, blocked, archived, or expired — immediately clear session & show login
+    if (
+      status === 403 &&
+      ['TENANT_INACTIVE', 'TENANT_BLOCKED', 'TENANT_ARCHIVED', 'TENANT_EXPIRED', 'ACCOUNT_DISABLED'].includes(code) &&
+      !isAuthEndpoint
+    ) {
+      sessionStorage.setItem('emi_auth_notice', error.response?.data?.message || 'Account access restricted.');
+      clearAuthAndRedirect();
+      return Promise.reject(error);
     }
+
+    // Attempt silent token refresh once on 401
+    if (status === 401 && !isAuthEndpoint && !originalRequest?._retry) {
+      const refreshToken = localStorage.getItem('emi_refresh_token');
+      if (!refreshToken || code === 'SESSION_REVOKED') {
+        clearAuthAndRedirect();
+        return Promise.reject(error);
+      }
+
+      if (isRefreshing) {
+        return new Promise((resolve, reject) => {
+          pendingQueue.push({ resolve, reject });
+        }).then((newToken) => {
+          originalRequest.headers.Authorization = `Bearer ${newToken}`;
+          return api(originalRequest);
+        });
+      }
+
+      originalRequest._retry = true;
+      isRefreshing = true;
+
+      try {
+        const res = await axios.post(`${API_BASE_URL}/auth/refresh`, { refreshToken });
+        const { token: nextToken, refreshToken: nextRefresh, user: nextUser } = res.data.data;
+        localStorage.setItem('emi_token', nextToken);
+        if (nextRefresh) localStorage.setItem('emi_refresh_token', nextRefresh);
+        if (nextUser) localStorage.setItem('emi_user', JSON.stringify(nextUser));
+        api.defaults.headers.common.Authorization = `Bearer ${nextToken}`;
+        processQueue(null, nextToken);
+        originalRequest.headers.Authorization = `Bearer ${nextToken}`;
+        return api(originalRequest);
+      } catch (refreshErr) {
+        processQueue(refreshErr, null);
+        clearAuthAndRedirect();
+        return Promise.reject(refreshErr);
+      } finally {
+        isRefreshing = false;
+      }
+    }
+
     return Promise.reject(error);
   }
 );

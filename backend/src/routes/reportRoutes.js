@@ -3,21 +3,21 @@ const ExcelJS = require('exceljs');
 const PDFDocument = require('pdfkit');
 const { prisma, toNumber, toDateStr } = require('../db/prisma');
 const env = require('../config/env');
-const { authenticate } = require('../middleware/auth');
+const { authenticate, requireTenant } = require('../middleware/auth');
 const { AppError, asyncHandler } = require('../utils/errors');
 const { roundCurrency, getTodayDateString, parseDateUTC } = require('../utils/emiMath');
 const { syncOverdueInstallments } = require('../services/emiService');
 const { getIncrementalCharge, getRowOutstanding } = require('../services/bounceService');
 
 const router = express.Router();
-router.use(authenticate);
+router.use(authenticate, requireTenant);
 
 function formatMoney(val) {
   return Number(val || 0).toFixed(2);
 }
 
-async function fetchReportData(rawType, query) {
-  await syncOverdueInstallments(prisma);
+async function fetchReportData(rawType, query, tenantId) {
+  await syncOverdueInstallments(prisma, tenantId);
   const reportType = rawType === 'emi' ? 'pending-emi' : rawType;
   const month = String(query.month || '').trim();
   const customerId = query.customerId ? String(query.customerId) : null;
@@ -25,6 +25,7 @@ async function fetchReportData(rawType, query) {
   switch (reportType) {
     case 'customers': {
       const customers = await prisma.customer.findMany({
+        where: { tenantId },
         include: {
           devices: { orderBy: { createdAt: 'desc' } },
           emiAccounts: { orderBy: { createdAt: 'desc' } },
@@ -67,7 +68,7 @@ async function fetchReportData(rawType, query) {
     }
 
     case 'monthly-collections': {
-      const where = {};
+      const where = { tenantId };
       if (/^\d{4}-\d{2}$/.test(month)) {
         const [y, m] = month.split('-').map(Number);
         where.paymentDate = {
@@ -117,7 +118,7 @@ async function fetchReportData(rawType, query) {
 
     case 'pending-emi': {
       const insts = await prisma.emiInstallment.findMany({
-        where: { paymentStatus: { in: ['Pending', 'Partial'] } },
+        where: { tenantId, paymentStatus: { in: ['Pending', 'Partial'] } },
         include: {
           customer: true,
           emiAccount: { include: { device: true } },
@@ -160,7 +161,7 @@ async function fetchReportData(rawType, query) {
     case 'overdue-emi': {
       const today = getTodayDateString();
       const insts = await prisma.emiInstallment.findMany({
-        where: { paymentStatus: 'Overdue' },
+        where: { tenantId, paymentStatus: 'Overdue' },
         include: {
           customer: true,
           emiAccount: { include: { device: true } },
@@ -205,7 +206,8 @@ async function fetchReportData(rawType, query) {
 
     case 'bounces': {
       const bounces = await prisma.emiBounce.findMany({
-        include: { customer: true, device: true },
+        where: { tenantId },
+        include: { customer: true, device: true, bouncePayments: { select: { amount: true } } },
         orderBy: { bounceDate: 'desc' },
       });
       const rows = bounces.map((b) => ({
@@ -248,7 +250,12 @@ async function fetchReportData(rawType, query) {
 
     case 'customer-outstanding': {
       const customers = await prisma.customer.findMany({
-        include: { devices: true, installments: true, emiBounces: true },
+        where: { tenantId },
+        include: {
+          devices: true,
+          installments: true,
+          emiBounces: { include: { bouncePayments: { select: { amount: true } } } },
+        },
       });
       const rows = customers
         .map((c) => {
@@ -301,6 +308,7 @@ async function fetchReportData(rawType, query) {
 
     case 'device-sales': {
       const accounts = await prisma.emiAccount.findMany({
+        where: { tenantId },
         include: { customer: true, device: true },
         orderBy: { startDate: 'desc' },
       });
@@ -338,10 +346,10 @@ async function fetchReportData(rawType, query) {
 
     case 'customer-statement': {
       if (!customerId) throw new AppError(400, 'customerId query parameter is required');
-      const cust = await prisma.customer.findUnique({ where: { id: customerId } });
+      const cust = await prisma.customer.findFirst({ where: { id: customerId, tenantId } });
       if (!cust) throw new AppError(404, 'Customer not found');
       const insts = await prisma.emiInstallment.findMany({
-        where: { customerId },
+        where: { customerId, tenantId },
         include: { emiAccount: { include: { device: true } } },
         orderBy: [{ emiAccountId: 'desc' }, { installmentNumber: 'asc' }],
       });
@@ -381,15 +389,15 @@ async function fetchReportData(rawType, query) {
   }
 }
 
-async function sendExcel(res, report, filenameBase) {
+async function sendExcel(res, report, filenameBase, businessName = env.business.name) {
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = env.business.name;
+  workbook.creator = businessName;
   workbook.created = new Date();
   const sheet = workbook.addWorksheet(report.title.slice(0, 31));
 
   sheet.mergeCells(1, 1, 1, report.columns.length);
   const titleCell = sheet.getCell(1, 1);
-  titleCell.value = `${env.business.name} — ${report.title}`;
+  titleCell.value = `${businessName} — ${report.title}`;
   titleCell.font = { bold: true, size: 14, color: { argb: 'FFFFFFFF' } };
   titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
   titleCell.alignment = { vertical: 'middle', horizontal: 'left' };
@@ -433,7 +441,7 @@ async function sendExcel(res, report, filenameBase) {
   res.end();
 }
 
-function sendPdf(res, report, filenameBase) {
+function sendPdf(res, report, filenameBase, businessName = env.business.name) {
   const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 28 });
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `attachment; filename="${filenameBase}.pdf"`);
@@ -446,7 +454,7 @@ function sendPdf(res, report, filenameBase) {
 
   const drawHeader = () => {
     doc.rect(doc.page.margins.left, doc.page.margins.top, usableWidth, 44).fill('#0f172a');
-    doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(14).text(`${env.business.name} — ${report.title}`, doc.page.margins.left + 12, doc.page.margins.top + 8, { width: usableWidth - 24 });
+    doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(14).text(`${businessName} — ${report.title}`, doc.page.margins.left + 12, doc.page.margins.top + 8, { width: usableWidth - 24 });
     doc.fillColor('#cbd5e1').font('Helvetica').fontSize(8.5).text(`${report.subtitle}  |  Generated: ${new Date().toISOString().slice(0, 19).replace('T', ' ')}`, doc.page.margins.left + 12, doc.page.margins.top + 27, { width: usableWidth - 24 });
 
     const y = doc.page.margins.top + 54;
@@ -490,11 +498,12 @@ router.get(
   asyncHandler(async (req, res) => {
     const { reportType } = req.params;
     const format = String(req.query.format || 'json').toLowerCase();
-    const report = await fetchReportData(reportType, req.query);
+    const report = await fetchReportData(reportType, req.query, req.tenantId);
     const filenameBase = `${reportType}-${new Date().toISOString().slice(0, 10)}`;
 
-    if (format === 'xlsx' || format === 'excel') return sendExcel(res, report, filenameBase);
-    if (format === 'pdf') return sendPdf(res, report, filenameBase);
+    const businessName = req.tenant?.businessName || env.business.name;
+    if (format === 'xlsx' || format === 'excel') return sendExcel(res, report, filenameBase, businessName);
+    if (format === 'pdf') return sendPdf(res, report, filenameBase, businessName);
     res.json({ success: true, data: report });
   })
 );

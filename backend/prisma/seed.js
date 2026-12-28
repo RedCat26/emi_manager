@@ -1,6 +1,6 @@
 require('dotenv').config();
 const bcrypt = require('bcryptjs');
-const { prisma, logAudit } = require('../src/db/prisma');
+const { prisma, DEFAULT_TENANT_ID, logAudit } = require('../src/db/prisma');
 const {
   createEmiAccountWithInstallmentsTx,
   recordEmiPaymentTx,
@@ -46,27 +46,86 @@ async function main() {
   }
   console.log(`[seed] Ensured ${methodMap.size} payment methods.`);
 
-  // 2. Seed admin user
+  // 2. Ensure Super Admin account (tenant_id = NULL)
+  const superAdminUsername = (process.env.SEED_SUPER_ADMIN_USERNAME || 'superadmin').toLowerCase();
+  const superAdminEmail = (process.env.SEED_SUPER_ADMIN_EMAIL || 'superadmin@fintrack.local').toLowerCase();
+  const superAdminPassword = process.env.SEED_SUPER_ADMIN_PASSWORD || 'SuperAdmin@123456';
+
+  let superAdmin = await prisma.user.findFirst({
+    where: { OR: [{ role: 'super_admin' }, { email: superAdminEmail }, { username: superAdminUsername }] },
+  });
+  if (!superAdmin) {
+    const passwordHash = await bcrypt.hash(superAdminPassword, 10);
+    superAdmin = await prisma.user.create({
+      data: {
+        tenantId: null,
+        name: 'Platform Super Admin',
+        username: superAdminUsername,
+        email: superAdminEmail,
+        passwordHash,
+        role: 'super_admin',
+        status: 'Active',
+        isActive: true,
+      },
+    });
+    console.log(`[seed] Created Super Admin: ${superAdminUsername} (${superAdminEmail}) / ${superAdminPassword}`);
+  } else {
+    console.log(`[seed] Super Admin already exists: ${superAdmin.username || superAdmin.email}`);
+  }
+
+  // 3. Ensure Default Business Tenant & its admin user
   const adminEmail = (process.env.SEED_ADMIN_EMAIL || 'admin@emimanager.local').toLowerCase();
   const adminName = process.env.SEED_ADMIN_NAME || 'System Admin';
   const adminPassword = process.env.SEED_ADMIN_PASSWORD || 'Admin@123456';
+  const adminHash = await bcrypt.hash(adminPassword, 10);
+
+  let defaultTenant = await prisma.tenant.findFirst({
+    where: { OR: [{ id: DEFAULT_TENANT_ID }, { username: 'business001' }] },
+  });
+  if (!defaultTenant) {
+    defaultTenant = await prisma.tenant.create({
+      data: {
+        id: DEFAULT_TENANT_ID,
+        businessCode: 'BIZ-0001',
+        businessName: 'FinTrack Default Business',
+        ownerName: adminName,
+        phone: '+91 98765 43210',
+        email: adminEmail,
+        address: '123 Finance Tower, MG Road, Bengaluru',
+        username: 'business001',
+        passwordHash: adminHash,
+        accountStatus: 'Active',
+        startDate: new Date(),
+        expiryDate: new Date('2030-12-31T00:00:00.000Z'),
+      },
+    });
+    console.log(`[seed] Created Default Business Tenant: BIZ-0001 (business001)`);
+  }
 
   let admin = await prisma.user.findUnique({ where: { email: adminEmail } });
   if (!admin) {
-    const passwordHash = await bcrypt.hash(adminPassword, 10);
     admin = await prisma.user.create({
-      data: { name: adminName, email: adminEmail, passwordHash, role: 'admin', isActive: true },
+      data: {
+        tenantId: defaultTenant.id,
+        name: adminName,
+        username: 'business001',
+        email: adminEmail,
+        passwordHash: adminHash,
+        role: 'admin',
+        status: 'Active',
+        isActive: true,
+      },
     });
-    console.log(`[seed] Created admin user: ${adminEmail} / ${adminPassword}`);
+    console.log(`[seed] Created default business admin: business001 (${adminEmail}) / ${adminPassword}`);
   } else {
-    console.log(`[seed] Admin user already exists: ${adminEmail}`);
+    console.log(`[seed] Default business admin already exists: ${admin.username || admin.email}`);
   }
 
-  // 3. Seed realistic customers/devices/EMIs/bounces if DB is empty
-  const existingCount = await prisma.customer.count();
+  // 4. Seed realistic customers/devices/EMIs/bounces if Default Tenant is empty
+  const existingCount = await prisma.customer.count({ where: { tenantId: defaultTenant.id } });
   if (existingCount > 0) {
-    console.log('[seed] Customers already exist — skipping duplicate demo seed.');
-    await syncOverdueInstallments(prisma);
+    console.log(`[seed] Default tenant already has ${existingCount} customer(s) — skipping demo customer seed.`);
+    await syncOverdueInstallments(prisma, defaultTenant.id);
     return;
   }
 

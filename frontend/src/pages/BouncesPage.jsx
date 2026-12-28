@@ -25,9 +25,9 @@ const EMPTY_BOUNCE = {
   emiAccountId: '',
   emiDueDate: todayISO(),
   bounceDate: todayISO(),
-  bounceAmount: '500',
+  bounceAmount: '600',
   penaltyAmount: '0',
-  bounceReason: 'Insufficient Funds',
+  bounceReason: 'Fixed EMI bounce charge',
   status: 'Pending',
   notes: '',
 };
@@ -49,6 +49,7 @@ export default function BouncesPage() {
   const [repeatCustomers, setRepeatCustomers] = useState([]);
   const [bouncePayments, setBouncePayments] = useState([]);
   const [emiAccounts, setEmiAccounts] = useState([]);
+  const [fixedBounceAmount, setFixedBounceAmount] = useState(600);
   const [loading, setLoading] = useState(true);
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -90,9 +91,17 @@ export default function BouncesPage() {
     } finally {
       setLoading(false);
     }
-    //4421420095651181
-    //12/33 588
   }, [tab, search, statusFilter, sourceFilter, page, showToast]);
+
+  useEffect(() => {
+    api
+      .get('/bounces/settings')
+      .then((res) => {
+        const amt = Number(res.data?.data?.fixedBounceAmount);
+        if (Number.isFinite(amt) && amt >= 0) setFixedBounceAmount(amt);
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     loadData();
@@ -106,7 +115,12 @@ export default function BouncesPage() {
       setEmiAccounts([]);
     }
     setEditing(null);
-    setForm({ ...EMPTY_BOUNCE, bounceDate: todayISO(), emiDueDate: todayISO() });
+    setForm({
+      ...EMPTY_BOUNCE,
+      bounceAmount: String(fixedBounceAmount),
+      bounceDate: todayISO(),
+      emiDueDate: todayISO(),
+    });
     setModalOpen(true);
   };
 
@@ -142,7 +156,7 @@ export default function BouncesPage() {
         showToast('Bounce record updated');
       } else {
         await api.post('/bounces', {
-          emiAccountId: Number(form.emiAccountId),
+          emiAccountId: form.emiAccountId,
           emiDueDate: form.emiDueDate,
           bounceDate: form.bounceDate,
           bounceAmount: Number(form.bounceAmount),
@@ -240,7 +254,7 @@ export default function BouncesPage() {
         <div>
           <h2 className="text-2xl font-bold text-slate-900">EMI Bounce Management</h2>
           <p className="text-sm text-slate-500 mt-0.5">
-            Track bounce charges, penalties, waivers, recovery history, and repeated bounce offenders separately from regular EMIs.
+            Fixed bounce charge of <strong className="text-rose-700">{formatCurrency(fixedBounceAmount)}</strong> per overdue EMI installment — one charge per installment, no recurring increase.
           </p>
         </div>
         <div className="flex items-center gap-2">

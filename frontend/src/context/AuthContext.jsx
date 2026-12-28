@@ -28,6 +28,7 @@ export function AuthProvider({ children }) {
       })
       .catch(() => {
         localStorage.removeItem('emi_token');
+        localStorage.removeItem('emi_refresh_token');
         localStorage.removeItem('emi_user');
         setToken(null);
         setUser(null);
@@ -35,13 +36,26 @@ export function AuthProvider({ children }) {
       .finally(() => setLoading(false));
   }, [token]);
 
-  const login = async (email, password) => {
-    const res = await api.post('/auth/login', { email, password });
-    const { token: nextToken, user: nextUser } = res.data.data;
+  const persistSession = (nextToken, nextRefreshToken, nextUser) => {
     localStorage.setItem('emi_token', nextToken);
+    if (nextRefreshToken) localStorage.setItem('emi_refresh_token', nextRefreshToken);
     localStorage.setItem('emi_user', JSON.stringify(nextUser));
+    sessionStorage.removeItem('emi_auth_notice');
     setToken(nextToken);
     setUser(nextUser);
+  };
+
+  const login = async (identifier, password) => {
+    const res = await api.post('/auth/login', { identifier, password });
+    const { token: nextToken, refreshToken, user: nextUser } = res.data.data;
+    persistSession(nextToken, refreshToken, nextUser);
+    return nextUser;
+  };
+
+  const loginSuperAdmin = async (identifier, password) => {
+    const res = await api.post('/super-admin/login', { identifier, password });
+    const { token: nextToken, refreshToken, user: nextUser } = res.data.data;
+    persistSession(nextToken, refreshToken, nextUser);
     return nextUser;
   };
 
@@ -52,13 +66,29 @@ export function AuthProvider({ children }) {
       // Ignore logout network error on client cleanup
     }
     localStorage.removeItem('emi_token');
+    localStorage.removeItem('emi_refresh_token');
     localStorage.removeItem('emi_user');
     setToken(null);
     setUser(null);
   };
 
+  const isSuperAdmin = Boolean(token && user?.role === 'super_admin');
+  const isBusinessUser = Boolean(token && user && user.role !== 'super_admin');
+
   return (
-    <AuthContext.Provider value={{ user, token, loading, login, logout, isAuthenticated: Boolean(token && user) }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        token,
+        loading,
+        login,
+        loginSuperAdmin,
+        logout,
+        isAuthenticated: Boolean(token && user),
+        isSuperAdmin,
+        isBusinessUser,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

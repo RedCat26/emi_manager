@@ -1,14 +1,14 @@
 const express = require('express');
 const { prisma, toNumber, toDateStr } = require('../db/prisma');
 const env = require('../config/env');
-const { authenticate } = require('../middleware/auth');
+const { authenticate, requireTenant } = require('../middleware/auth');
 const { asyncHandler } = require('../utils/errors');
 const { buildWhatsAppUrl, roundCurrency, getTodayDateString, parseDateUTC } = require('../utils/emiMath');
 const { syncOverdueInstallments } = require('../services/emiService');
 const { getRowOutstanding } = require('../services/bounceService');
 
 const router = express.Router();
-router.use(authenticate);
+router.use(authenticate, requireTenant);
 
 function diffDays(dateStrA, dateStrB) {
   return Math.round((parseDateUTC(dateStrA) - parseDateUTC(dateStrB)) / (24 * 60 * 60 * 1000));
@@ -17,7 +17,7 @@ function diffDays(dateStrA, dateStrB) {
 router.get(
   '/',
   asyncHandler(async (req, res) => {
-    await syncOverdueInstallments(prisma);
+    await syncOverdueInstallments(prisma, req.tenantId);
     const daysAhead = Math.min(30, Math.max(1, Number(req.query.daysAhead || 7)));
     const today = getTodayDateString();
     const upperDt = parseDateUTC(today);
@@ -26,7 +26,7 @@ router.get(
 
     const [openInstallments, pendingBounces] = await Promise.all([
       prisma.emiInstallment.findMany({
-        where: { paymentStatus: { in: ['Overdue', 'Pending', 'Partial'] } },
+        where: { tenantId: req.tenantId, paymentStatus: { in: ['Overdue', 'Pending', 'Partial'] } },
         include: {
           customer: { select: { id: true, customerCode: true, fullName: true, phone: true } },
           emiAccount: { include: { device: { select: { deviceName: true, imei: true } } } },
@@ -34,10 +34,11 @@ router.get(
         orderBy: { dueDate: 'asc' },
       }),
       prisma.emiBounce.findMany({
-        where: { status: 'Pending' },
+        where: { tenantId: req.tenantId, status: 'Pending' },
         include: {
           customer: { select: { id: true, customerCode: true, fullName: true, phone: true } },
           device: { select: { deviceName: true, imei: true } },
+          bouncePayments: { select: { amount: true } },
         },
         orderBy: { bounceDate: 'desc' },
       }),

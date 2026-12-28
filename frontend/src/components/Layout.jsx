@@ -17,6 +17,7 @@ import {
   Menu,
   X,
   Wallet,
+  BookOpen,
 } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -78,6 +79,12 @@ const NAV_ITEMS = [
     label: 'Settings',
     icon: Settings,
     match: (p, s) => p === '/settings' && !s.includes('tab=users'),
+  },
+  {
+    to: '/user-guide',
+    label: 'User Manual & Help',
+    icon: BookOpen,
+    match: (p) => p === '/user-guide',
   },
 ];
 
@@ -167,8 +174,12 @@ export default function Layout() {
               <Wallet className="w-5 h-5 text-white" />
             </div>
             <div className="min-w-0">
-              <div className="font-bold text-white leading-tight text-sm truncate">FinTrack EMI</div>
-              <div className="text-[10px] text-slate-400 uppercase tracking-wider">Admin Console</div>
+              <div className="font-bold text-white leading-tight text-sm truncate">
+                {user?.tenant?.businessName || 'FinTrack EMI'}
+              </div>
+              <div className="text-[10px] text-slate-400 uppercase tracking-wider truncate">
+                {user?.tenant?.businessCode || 'Business Console'}
+              </div>
             </div>
           </Link>
           <button
@@ -276,7 +287,9 @@ export default function Layout() {
             <div className="h-6 w-px bg-slate-200 hidden sm:block" />
             <div className="text-right hidden sm:block">
               <div className="text-xs font-semibold text-slate-800">{user?.name}</div>
-              <div className="text-[11px] text-slate-500">{user?.email}</div>
+              <div className="text-[11px] text-slate-500">
+                {user?.tenant?.businessName || user?.username || user?.email}
+              </div>
             </div>
           </div>
         </header>

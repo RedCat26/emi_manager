@@ -20,8 +20,8 @@ module.exports = {
   },
   business: {
     name: process.env.BUSINESS_NAME || 'FinTrack EMI Management',
-    phone: process.env.BUSINESS_PHONE || '+91 98765 43210',
-    address: process.env.BUSINESS_ADDRESS || '123 Finance Tower, MG Road, Bengaluru',
+    phone: process.env.BUSINESS_PHONE || '+91-7003482511',
+    address: process.env.BUSINESS_ADDRESS || '3rd Floor, Musafir Cafe Building, Ramkrishna Pally, Mondal Ganthi VIP Road, Kaikhali, Kolkata - 700052.',
     currencySymbol: process.env.CURRENCY_SYMBOL || 'INR',
     defaultCountryCode: process.env.DEFAULT_COUNTRY_CODE || '91',
   },

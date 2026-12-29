@@ -173,11 +173,9 @@ function buildGuideSections(fixedAmt, settings) {
       title: 'Help & Support Contact Details',
       intro: settings.supportNote || 'Reach out to our support team for login assistance, resets, or subscription renewals.',
       steps: [
-        `Phone: ${settings.supportPhone || 'Not configured'}`,
-        `Email: ${settings.supportEmail || 'Not configured'}`,
-        `WhatsApp: ${settings.supportWhatsapp || 'Not configured'}`,
-        `Working Hours: ${settings.supportHours || 'Not configured'}`,
-        `Office Address: ${settings.supportAddress || 'Not configured'}`,
+        'Headquarters: 3rd Floor, Musafir Cafe Building, Ramkrishna Pally, Mondal Ganthi VIP Road, Kaikhali, Kolkata - 700052.',
+        'Direct Hotline (24/7): +91-7003482511',
+        'Official Email: sales@rtppl.in | redcat@rtppl.in | redcattechnologyindia@gmail.com',
       ],
     },
   ];
@@ -225,13 +223,13 @@ router.get(
     }
 
     // Quick Support Box at bottom of cover
-    const boxY = Math.max(tocY + 24, 620);
-    doc.roundedRect(42, boxY, pageW, 92, 6).fill('#f1f5f9');
-    doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(10.5).text('Need Help or Password Reset?', 56, boxY + 14);
-    doc.fillColor('#334155').font('Helvetica').fontSize(9.5)
-      .text(`Phone: ${settings.supportPhone || '-'}    |    Email: ${settings.supportEmail || '-'}`, 56, boxY + 34)
-      .text(`WhatsApp: ${settings.supportWhatsapp || '-'}    |    Hours: ${settings.supportHours || '-'}`, 56, boxY + 50)
-      .text(`Address: ${settings.supportAddress || '-'}`, 56, boxY + 66, { width: pageW - 28 });
+    const boxY = Math.max(tocY + 24, 616);
+    doc.roundedRect(42, boxY, pageW, 98, 6).fill('#f1f5f9');
+    doc.fillColor('#0f172a').font('Helvetica-Bold').fontSize(10.5).text('Help & Support — Official Contact Details', 56, boxY + 12);
+    doc.fillColor('#334155').font('Helvetica').fontSize(8.8)
+      .text('Headquarters: 3rd Floor, Musafir Cafe Building, Ramkrishna Pally, Mondal Ganthi VIP Road, Kaikhali, Kolkata - 700052.', 56, boxY + 32, { width: pageW - 28 })
+      .text('Direct Hotline (24/7): +91-7003482511', 56, boxY + 56)
+      .text('Official Email: sales@rtppl.in  |  redcat@rtppl.in  |  redcattechnologyindia@gmail.com', 56, boxY + 72, { width: pageW - 28 });
 
     // Content Pages
     doc.addPage();

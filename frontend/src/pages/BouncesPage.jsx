@@ -100,7 +100,7 @@ export default function BouncesPage() {
         const amt = Number(res.data?.data?.fixedBounceAmount);
         if (Number.isFinite(amt) && amt >= 0) setFixedBounceAmount(amt);
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   useEffect(() => {

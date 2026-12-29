@@ -673,19 +673,19 @@ export default function SuperAdminDashboardPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">Support Phone</label>
-                    <input type="text" value={supportForm.supportPhone} onChange={(e) => setSupportForm({ ...supportForm, supportPhone: e.target.value })} placeholder="+91 98765 43210" className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
+                    <input type="text" value={supportForm.supportPhone} onChange={(e) => setSupportForm({ ...supportForm, supportPhone: e.target.value })} placeholder="+91-7003482511" className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">Support Email</label>
-                    <input type="email" value={supportForm.supportEmail} onChange={(e) => setSupportForm({ ...supportForm, supportEmail: e.target.value })} placeholder="support@fintrack.local" className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
+                    <input type="email" value={supportForm.supportEmail} onChange={(e) => setSupportForm({ ...supportForm, supportEmail: e.target.value })} placeholder="sales@rtppl.in" className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">WhatsApp Number</label>
-                    <input type="text" value={supportForm.supportWhatsapp} onChange={(e) => setSupportForm({ ...supportForm, supportWhatsapp: e.target.value })} placeholder="+91 98765 43210" className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
+                    <input type="text" value={supportForm.supportWhatsapp} onChange={(e) => setSupportForm({ ...supportForm, supportWhatsapp: e.target.value })} placeholder="+91-7003482511" className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">Working Hours</label>
-                    <input type="text" value={supportForm.supportHours} onChange={(e) => setSupportForm({ ...supportForm, supportHours: e.target.value })} placeholder="Mon-Sat, 9:30 AM - 6:30 PM IST" className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
+                    <input type="text" value={supportForm.supportHours} onChange={(e) => setSupportForm({ ...supportForm, supportHours: e.target.value })} placeholder="24/7 Direct Hotline" className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
                   </div>
                   <div className="sm:col-span-2">
                     <label className="block text-xs font-semibold text-slate-700 mb-1">Office Address</label>
@@ -765,7 +765,7 @@ export default function SuperAdminDashboardPage() {
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Phone Number *</label>
-              <input type="text" required value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="+91 98765 43210" className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
+              <input type="text" required value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="+91-7003482511" className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Email Address</label>

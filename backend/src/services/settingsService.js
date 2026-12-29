@@ -5,11 +5,11 @@ const DEFAULT_FIXED_BOUNCE_AMOUNT = 600;
 const SETTINGS_ID = 'default';
 
 const DEFAULT_SUPPORT = {
-  supportPhone: '+91 98765 43210',
-  supportEmail: 'support@fintrack.local',
-  supportWhatsapp: '+91 98765 43210',
-  supportHours: 'Mon-Sat, 9:30 AM - 6:30 PM IST',
-  supportAddress: '123 Finance Tower, MG Road, Bengaluru',
+  supportPhone: '+91-7003482511',
+  supportEmail: 'sales@rtppl.in',
+  supportWhatsapp: '+91-7003482511',
+  supportHours: '24/7 Direct Hotline',
+  supportAddress: '3rd Floor, Musafir Cafe Building, Ramkrishna Pally, Mondal Ganthi VIP Road, Kaikhali, Kolkata - 700052.',
   supportNote: 'For login issues, password resets, or subscription renewals, please contact our support team.',
 };
 

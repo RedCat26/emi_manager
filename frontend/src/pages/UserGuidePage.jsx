@@ -19,9 +19,8 @@ import {
   HelpCircle,
   Lock,
   Phone,
+  Headset,
   Mail,
-  MessageCircle,
-  Clock,
   MapPin,
   ArrowLeft,
   Camera,
@@ -152,15 +151,26 @@ function ScreenshotFrame({ src, caption, fallbackTitle }) {
   );
 }
 
+const OFFICIAL_CONTACT = {
+  address: '3rd Floor, Musafir Cafe Building, Ramkrishna Pally, Mondal Ganthi VIP Road, Kaikhali, Kolkata - 700052.',
+  phoneDisplay: '+91-7003482511',
+  phoneHref: 'tel:+917003482511',
+  emails: [
+    'sales@rtppl.in',
+    'redcat@rtppl.in',
+    'redcattechnologyindia@gmail.com',
+  ],
+};
+
 export default function UserGuidePage() {
   const { isAuthenticated, isSuperAdmin } = useAuth();
   const [support, setSupport] = useState({
     fixedBounceAmount: 600,
-    supportPhone: '+91 98765 43210',
-    supportEmail: 'support@fintrack.local',
-    supportWhatsapp: '+91 98765 43210',
-    supportHours: 'Mon-Sat, 9:30 AM - 6:30 PM IST',
-    supportAddress: '123 Finance Tower, MG Road, Bengaluru',
+    supportPhone: OFFICIAL_CONTACT.phoneDisplay,
+    supportEmail: OFFICIAL_CONTACT.emails[0],
+    supportWhatsapp: OFFICIAL_CONTACT.phoneDisplay,
+    supportHours: '24/7 Direct Hotline',
+    supportAddress: OFFICIAL_CONTACT.address,
     supportNote: 'For login issues, password resets, or subscription renewals, please contact our support team.',
   });
   const [searchQuery, setSearchQuery] = useState('');
@@ -183,13 +193,6 @@ export default function UserGuidePage() {
     if (!q) return faqs;
     return faqs.filter((f) => f.q.toLowerCase().includes(q) || f.a.toLowerCase().includes(q));
   }, [faqs, searchQuery]);
-
-  const whatsappHref = useMemo(() => {
-    const digits = String(support.supportWhatsapp || '').replace(/\D/g, '');
-    if (!digits) return null;
-    const num = digits.length === 10 ? `91${digits}` : digits;
-    return `https://wa.me/${num}?text=${encodeURIComponent('Hello FinTrack Support, I need help with my EMI Management account.')}`;
-  }, [support.supportWhatsapp]);
 
   const handleDownloadPdf = () => {
     const base = import.meta.env.VITE_API_BASE_URL || '/api';
@@ -639,71 +642,72 @@ export default function UserGuidePage() {
               </ul>
             </SectionCard>
 
-            {/* 12. Help & Support (Configurable by Super Admin) */}
+            {/* 12. Help & Support (Official Company Contact Details) */}
             <SectionCard
               id="support"
               num="12"
               title="Help & Support"
-              icon={Phone}
+              icon={Headset}
               subtitle={support.supportNote || 'Contact our team anytime for login help, password resets, or subscription renewals.'}
             >
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
-                <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 flex items-start gap-3">
-                  <Phone className="w-5 h-5 text-brand-600 shrink-0 mt-0.5" />
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {/* 1. Headquarters */}
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-5 flex flex-col gap-3 hover:border-brand-300 hover:shadow-xs transition">
+                  <div className="w-10 h-10 rounded-lg bg-blue-50 border border-blue-200 text-brand-600 flex items-center justify-center shrink-0">
+                    <MapPin className="w-5 h-5" strokeWidth={1.9} aria-hidden="true" />
+                  </div>
                   <div>
-                    <div className="text-[11px] font-bold uppercase text-slate-400">Support Phone</div>
-                    {support.supportPhone ? (
-                      <a href={`tel:${support.supportPhone}`} className="font-semibold text-slate-900 hover:text-brand-600">
-                        {support.supportPhone}
-                      </a>
-                    ) : (
-                      <span className="text-slate-500">Not configured</span>
-                    )}
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Headquarters
+                    </h3>
+                    <p className="text-sm font-medium text-slate-800 leading-relaxed mt-1.5">
+                      {OFFICIAL_CONTACT.address}
+                    </p>
                   </div>
                 </div>
-                <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 flex items-start gap-3">
-                  <Mail className="w-5 h-5 text-brand-600 shrink-0 mt-0.5" />
+
+                {/* 2. Direct Hotline (24/7) */}
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-5 flex flex-col gap-3 hover:border-brand-300 hover:shadow-xs transition">
+                  <div className="w-10 h-10 rounded-lg bg-blue-50 border border-blue-200 text-brand-600 flex items-center justify-center shrink-0">
+                    <Headset className="w-5 h-5" strokeWidth={1.9} aria-hidden="true" />
+                  </div>
                   <div>
-                    <div className="text-[11px] font-bold uppercase text-slate-400">Support Email</div>
-                    {support.supportEmail ? (
-                      <a href={`mailto:${support.supportEmail}`} className="font-semibold text-slate-900 hover:text-brand-600 break-all">
-                        {support.supportEmail}
-                      </a>
-                    ) : (
-                      <span className="text-slate-500">Not configured</span>
-                    )}
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Direct Hotline (24/7)
+                    </h3>
+                    <a
+                      href={OFFICIAL_CONTACT.phoneHref}
+                      className="inline-block text-base font-bold text-slate-900 hover:text-brand-600 transition mt-1.5 tabular-nums"
+                    >
+                      {OFFICIAL_CONTACT.phoneDisplay}
+                    </a>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Tap or click to call our 24/7 support desk.
+                    </p>
                   </div>
                 </div>
-                <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 p-4 flex items-start gap-3">
-                  <MessageCircle className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-                  <div>
-                    <div className="text-[11px] font-bold uppercase text-emerald-700">WhatsApp Support</div>
-                    {whatsappHref ? (
-                      <a
-                        href={whatsappHref}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="font-semibold text-emerald-800 hover:underline"
-                      >
-                        {support.supportWhatsapp} (Chat on WhatsApp)
-                      </a>
-                    ) : (
-                      <span className="text-slate-500">Not configured</span>
-                    )}
+
+                {/* 3. Official Email */}
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-5 flex flex-col gap-3 hover:border-brand-300 hover:shadow-xs transition">
+                  <div className="w-10 h-10 rounded-lg bg-blue-50 border border-blue-200 text-brand-600 flex items-center justify-center shrink-0">
+                    <Mail className="w-5 h-5" strokeWidth={1.9} aria-hidden="true" />
                   </div>
-                </div>
-                <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 flex items-start gap-3">
-                  <Clock className="w-5 h-5 text-brand-600 shrink-0 mt-0.5" />
-                  <div>
-                    <div className="text-[11px] font-bold uppercase text-slate-400">Working Hours</div>
-                    <div className="font-semibold text-slate-900">{support.supportHours || 'Not configured'}</div>
-                  </div>
-                </div>
-                <div className="sm:col-span-2 rounded-xl bg-slate-50 border border-slate-200 p-4 flex items-start gap-3">
-                  <MapPin className="w-5 h-5 text-brand-600 shrink-0 mt-0.5" />
-                  <div>
-                    <div className="text-[11px] font-bold uppercase text-slate-400">Office Address</div>
-                    <div className="font-medium text-slate-800">{support.supportAddress || 'Not configured'}</div>
+                  <div className="min-w-0">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Official Email
+                    </h3>
+                    <ul className="mt-1.5 space-y-1.5">
+                      {OFFICIAL_CONTACT.emails.map((emailAddr) => (
+                        <li key={emailAddr}>
+                          <a
+                            href={`mailto:${emailAddr}`}
+                            className="text-sm font-semibold text-brand-700 hover:text-brand-900 hover:underline break-all"
+                          >
+                            {emailAddr}
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
                 </div>
               </div>

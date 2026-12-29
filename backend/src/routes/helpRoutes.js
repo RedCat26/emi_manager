@@ -27,7 +27,7 @@ function buildGuideSections(fixedAmt, settings) {
       intro: 'Follow these simple steps to open the website and sign in safely.',
       steps: [
         'Open the website link provided by your administrator in any browser (Chrome, Edge, Safari, or mobile browser).',
-        'On the Business Login page (/login), enter your Username / Login ID (for example: business001) or your registered Email Address.',
+        'On the Business Login page (/login), enter the Username / Login ID or Email Address provided by your administrator.',
         'Enter your Password carefully. Click the eye icon if you want to check what you typed.',
         'Click "Sign In to Business Workspace" to open your private dashboard.',
         'To log out securely, click the Menu icon (three lines) at the top-left corner, scroll to the bottom of the left drawer, and click "Logout". Always log out on shared computers.',

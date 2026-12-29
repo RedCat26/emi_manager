@@ -115,7 +115,7 @@ export default function LoginPage() {
                   required
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
-                  placeholder="e.g. business001"
+                  placeholder="Enter your username or email"
                   autoComplete="username"
                   className="w-full pl-10 pr-4 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
                 />
@@ -156,13 +156,7 @@ export default function LoginPage() {
             </button>
           </form>
 
-          <div className="mt-6 pt-5 border-t border-slate-100 flex flex-col gap-3 text-xs text-slate-500">
-            <div>
-              Default migrated business account:
-              <div className="mt-1 font-mono text-[11px] text-slate-700">
-                business001 (or admin@emimanager.local) / Admin@123456
-              </div>
-            </div>
+          <div className="mt-6 pt-5 border-t border-slate-100 text-xs text-slate-500">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <Link
                 to="/super-admin/login"

@@ -320,7 +320,7 @@ export default function UserGuidePage() {
               <StepList
                 steps={[
                   'Open the FinTrack EMI website link given to you by your administrator using any modern browser on desktop or mobile.',
-                  'On the Business Login page (/login), enter your Username / Login ID (for example: business001) or your registered Email Address.',
+                  'On the Business Login page (/login), enter the Username / Login ID or Email Address provided by your administrator.',
                   'Type your Password. You can tap the Eye icon to double-check what you typed before clicking sign in.',
                   'Click "Sign In to Business Workspace" to enter your private EMI dashboard.',
                   'To log out safely, click the Menu icon (☰) at the top-left corner, scroll down inside the left drawer, and click "Logout".',

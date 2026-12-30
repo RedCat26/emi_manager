@@ -210,7 +210,8 @@ export default function CustomerDocumentsTab({ customerId }) {
             </span>
           </div>
           <div className="flex flex-wrap gap-1.5">
-            {Object.entries(DOC_TYPE_META).map(([type, meta]) => {
+            {['PAN', 'AADHAAR', 'CUSTOMER_PHOTO', 'CHEQUE', 'AGREEMENT'].map((type) => {
+              const meta = DOC_TYPE_META[type];
               const has = uploadedTypes.has(type);
               return (
                 <span key={type} className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium ${has ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200/80 text-slate-500'}`}>
@@ -245,9 +246,6 @@ export default function CustomerDocumentsTab({ customerId }) {
               <option value="PAN">PAN Card</option>
               <option value="AADHAAR">Aadhaar Card</option>
               <option value="CUSTOMER_PHOTO">Customer Photo</option>
-              <option value="GUARANTOR_PHOTO">Guarantor Photo</option>
-              <option value="GUARANTOR_PAN">Guarantor PAN Card</option>
-              <option value="GUARANTOR_AADHAAR">Guarantor Aadhaar Card</option>
               <option value="CHEQUE">Cheque</option>
               <option value="AGREEMENT">Agreement</option>
             </select>

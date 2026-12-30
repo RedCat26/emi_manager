@@ -8,7 +8,6 @@ import {
   RefreshCw,
   CreditCard,
   UserSquare2,
-  Users,
   FileSignature,
   ShieldCheck,
   AlertCircle,
@@ -34,7 +33,7 @@ export const DOC_SLOTS = [
     key: 'AADHAAR_FRONT',
     documentType: 'AADHAAR',
     documentLabel: 'Front',
-    cardTitle: 'Aadhaar Card — Front',
+    cardTitle: 'Aadhaar Card – Front',
     subtitle: 'Image (JPG/PNG) or PDF',
     facingMode: 'environment',
     icon: ShieldCheck,
@@ -43,7 +42,7 @@ export const DOC_SLOTS = [
     key: 'AADHAAR_BACK',
     documentType: 'AADHAAR',
     documentLabel: 'Back',
-    cardTitle: 'Aadhaar Card — Back',
+    cardTitle: 'Aadhaar Card – Back',
     subtitle: 'Image (JPG/PNG) or PDF',
     facingMode: 'environment',
     icon: ShieldCheck,
@@ -56,42 +55,6 @@ export const DOC_SLOTS = [
     subtitle: 'Image (JPG/PNG) or PDF',
     facingMode: 'user',
     icon: UserSquare2,
-  },
-  {
-    key: 'GUARANTOR_PHOTO',
-    documentType: 'GUARANTOR_PHOTO',
-    documentLabel: 'Guarantor Photo',
-    cardTitle: 'Guarantor Photo',
-    subtitle: 'Image (JPG/PNG) or PDF',
-    facingMode: 'user',
-    icon: Users,
-  },
-  {
-    key: 'GUARANTOR_PAN',
-    documentType: 'GUARANTOR_PAN',
-    documentLabel: 'Front',
-    cardTitle: 'Guarantor PAN Card',
-    subtitle: 'Image (JPG/PNG) or PDF',
-    facingMode: 'environment',
-    icon: CreditCard,
-  },
-  {
-    key: 'GUARANTOR_AADHAAR_FRONT',
-    documentType: 'GUARANTOR_AADHAAR',
-    documentLabel: 'Front',
-    cardTitle: 'Guarantor Aadhaar — Front',
-    subtitle: 'Image (JPG/PNG) or PDF',
-    facingMode: 'environment',
-    icon: ShieldCheck,
-  },
-  {
-    key: 'GUARANTOR_AADHAAR_BACK',
-    documentType: 'GUARANTOR_AADHAAR',
-    documentLabel: 'Back',
-    cardTitle: 'Guarantor Aadhaar — Back',
-    subtitle: 'Image (JPG/PNG) or PDF',
-    facingMode: 'environment',
-    icon: ShieldCheck,
   },
   {
     key: 'CHEQUE',
@@ -199,7 +162,7 @@ function DocumentUploadCard({
               <Icon className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <div className="text-xs font-semibold text-slate-900 truncate">{slot.cardTitle}</div>
+              <div className="text-xs font-semibold text-slate-900 leading-tight">{slot.cardTitle}</div>
               <div className="text-[10px] text-slate-500">{slot.subtitle}</div>
             </div>
           </div>
@@ -385,7 +348,7 @@ export default function CustomerDocumentsSection({
         <div>
           <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
             <ShieldCheck className="w-4 h-4 text-emerald-600" />
-            Customer &amp; Guarantor Documents
+            Customer Documents
           </h4>
           <p className="text-[11px] text-slate-500 mt-0.5">
             Every card supports <strong>Camera</strong>, <strong>Gallery (JPG/PNG)</strong>, and <strong>PDF Upload</strong>. Stored encrypted (AES-256-GCM) in private storage.

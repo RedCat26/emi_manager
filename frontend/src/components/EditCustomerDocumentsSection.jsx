@@ -8,14 +8,12 @@ import {
   RefreshCw,
   CreditCard,
   UserSquare2,
-  Users,
   FileSignature,
   ShieldCheck,
   AlertCircle,
   Eye,
   Download,
   ExternalLink,
-  Shield,
   Lock,
 } from 'lucide-react';
 import api, {
@@ -95,51 +93,6 @@ export const CUSTOMER_DOC_SLOTS = [
   },
 ];
 
-export const GUARANTOR_DOC_SLOTS = [
-  {
-    key: 'GUARANTOR_PHOTO',
-    documentType: 'GUARANTOR_PHOTO',
-    documentLabel: 'Guarantor Photo',
-    cardTitle: 'Guarantor Photo',
-    group: 'guarantor',
-    required: false,
-    facingMode: 'user',
-    icon: Users,
-  },
-  {
-    key: 'GUARANTOR_PAN',
-    documentType: 'GUARANTOR_PAN',
-    documentLabel: 'Front',
-    cardTitle: 'Guarantor PAN Card',
-    group: 'guarantor',
-    required: false,
-    facingMode: 'environment',
-    icon: CreditCard,
-  },
-  {
-    key: 'GUARANTOR_AADHAAR_FRONT',
-    documentType: 'GUARANTOR_AADHAAR',
-    documentLabel: 'Front',
-    cardTitle: 'Guarantor Aadhaar Card – Front',
-    group: 'guarantor',
-    required: false,
-    facingMode: 'environment',
-    icon: ShieldCheck,
-  },
-  {
-    key: 'GUARANTOR_AADHAAR_BACK',
-    documentType: 'GUARANTOR_AADHAAR',
-    documentLabel: 'Back',
-    cardTitle: 'Guarantor Aadhaar Card – Back',
-    group: 'guarantor',
-    required: false,
-    facingMode: 'environment',
-    icon: ShieldCheck,
-  },
-];
-
-export const ALL_EDIT_DOC_SLOTS = [...CUSTOMER_DOC_SLOTS, ...GUARANTOR_DOC_SLOTS];
-
 export function matchDocsToSlots(docs = []) {
   const map = {};
   const labelMatches = (docLabel, slotLabel) => {
@@ -149,12 +102,12 @@ export function matchDocsToSlots(docs = []) {
     return a === b || a.includes(b);
   };
 
-  for (const slot of ALL_EDIT_DOC_SLOTS) {
+  for (const slot of CUSTOMER_DOC_SLOTS) {
     const sameType = docs.filter((d) => d.document_type === slot.documentType);
     if (sameType.length === 0) continue;
 
     // For Aadhaar Front / Back, strictly prefer exact label match first
-    if (slot.documentType === 'AADHAAR' || slot.documentType === 'GUARANTOR_AADHAAR') {
+    if (slot.documentType === 'AADHAAR') {
       const exact = sameType.find((d) => labelMatches(d.document_label, slot.documentLabel));
       if (exact) {
         map[slot.key] = exact;
@@ -165,7 +118,7 @@ export function matchDocsToSlots(docs = []) {
       continue;
     }
 
-    // For single-slot types (PAN, Photo, Cheque, Agreement, Guarantor Photo, Guarantor PAN)
+    // For single-slot types (PAN, Customer Photo, Cheque, Agreement)
     const exact = sameType.find((d) => labelMatches(d.document_label, slot.documentLabel));
     map[slot.key] = exact || sameType[0];
   }

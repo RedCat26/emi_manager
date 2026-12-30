@@ -11,7 +11,6 @@ import {
   FolderLock,
   FileBarChart2,
   Bell,
-  UserCog,
   Settings,
   LogOut,
   Menu,
@@ -69,12 +68,6 @@ const NAV_ITEMS = [
   { to: '/reports', label: 'Reports', icon: FileBarChart2, match: (p) => p === '/reports' },
   { to: '/notifications', label: 'Notifications', icon: Bell, showBadge: true, match: (p) => p === '/notifications' },
   {
-    to: '/settings?tab=users',
-    label: 'User Management',
-    icon: UserCog,
-    match: (p, s) => p === '/settings' && s.includes('tab=users'),
-  },
-  {
     to: '/settings',
     label: 'Settings',
     icon: Settings,
@@ -111,7 +104,7 @@ export default function Layout() {
         .then((res) => {
           if (mounted) setAlertCount(res.data?.data?.counts?.totalAlerts || 0);
         })
-        .catch(() => {});
+        .catch(() => { });
     };
     fetchAlerts();
     const timer = setInterval(fetchAlerts, 60000);
@@ -151,17 +144,15 @@ export default function Layout() {
       <div
         onClick={closeDrawer}
         aria-hidden="true"
-        className={`fixed inset-0 z-30 bg-slate-900/50 backdrop-blur-[1px] lg:hidden transition-opacity duration-300 ease-in-out no-print ${
-          isDrawerOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-        }`}
+        className={`fixed inset-0 z-30 bg-slate-900/50 backdrop-blur-[1px] lg:hidden transition-opacity duration-300 ease-in-out no-print ${isDrawerOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+          }`}
       />
 
       {/* Collapsible Left Sidebar Drawer */}
       <aside
         aria-label="Primary Navigation"
-        className={`fixed inset-y-0 left-0 z-40 w-[280px] max-w-[80vw] lg:w-[260px] bg-slate-900 text-slate-200 flex flex-col shadow-2xl border-r border-slate-800 transform transition-transform duration-300 ease-in-out no-print ${
-          isDrawerOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
+        className={`fixed inset-y-0 left-0 z-40 w-[280px] max-w-[80vw] lg:w-[260px] bg-slate-900 text-slate-200 flex flex-col shadow-2xl border-r border-slate-800 transform transition-transform duration-300 ease-in-out no-print ${isDrawerOpen ? 'translate-x-0' : '-translate-x-full'
+          }`}
       >
         {/* Drawer Header with Logo, App Name & Close Icon */}
         <div className="h-16 flex items-center justify-between px-4 border-b border-slate-800 shrink-0">
@@ -201,11 +192,10 @@ export default function Layout() {
                 key={to}
                 to={to}
                 onClick={handleNavClick}
-                className={`flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors duration-150 ${
-                  isActive
-                    ? 'bg-brand-600 text-white shadow-sm'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-                }`}
+                className={`flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors duration-150 ${isActive
+                  ? 'bg-brand-600 text-white shadow-sm'
+                  : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  }`}
               >
                 <span className="flex items-center gap-3 min-w-0">
                   <Icon className="w-4 h-4 shrink-0" />
@@ -245,9 +235,8 @@ export default function Layout() {
 
       {/* Main Content Area — smoothly adjusts on desktop when drawer expands */}
       <div
-        className={`min-h-screen flex flex-col min-w-0 transition-[padding] duration-300 ease-in-out ${
-          isDrawerOpen ? 'lg:pl-[260px]' : 'lg:pl-0'
-        }`}
+        className={`min-h-screen flex flex-col min-w-0 transition-[padding] duration-300 ease-in-out ${isDrawerOpen ? 'lg:pl-[260px]' : 'lg:pl-0'
+          }`}
       >
         <header className="h-16 bg-white border-b border-slate-200 px-4 lg:px-6 flex items-center justify-between sticky top-0 z-20 no-print">
           <div className="flex items-center gap-3">

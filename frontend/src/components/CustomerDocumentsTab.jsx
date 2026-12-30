@@ -28,6 +28,8 @@ const DOC_TYPE_META = {
   AADHAAR: { label: 'Aadhaar Card', badge: 'bg-indigo-50 text-indigo-700', facing: 'environment' },
   CUSTOMER_PHOTO: { label: 'Customer Photo', badge: 'bg-emerald-50 text-emerald-700', facing: 'user' },
   GUARANTOR_PHOTO: { label: 'Guarantor Photo', badge: 'bg-teal-50 text-teal-700', facing: 'user' },
+  GUARANTOR_PAN: { label: 'Guarantor PAN', badge: 'bg-violet-50 text-violet-700', facing: 'environment' },
+  GUARANTOR_AADHAAR: { label: 'Guarantor Aadhaar', badge: 'bg-purple-50 text-purple-700', facing: 'environment' },
   CHEQUE: { label: 'Cheque', badge: 'bg-amber-50 text-amber-700', facing: 'environment' },
   AGREEMENT: { label: 'Agreement', badge: 'bg-rose-50 text-rose-700', facing: 'environment' },
 };
@@ -228,7 +230,15 @@ export default function CustomerDocumentsTab({ customerId }) {
               onChange={(e) => {
                 const next = e.target.value;
                 setUploadType(next);
-                setUploadLabel(next === 'AADHAAR' || next === 'PAN' ? 'Front' : next === 'CUSTOMER_PHOTO' ? 'Photo' : next === 'GUARANTOR_PHOTO' ? 'Guarantor Photo' : '');
+                setUploadLabel(
+                  next === 'AADHAAR' || next === 'PAN' || next === 'GUARANTOR_AADHAAR' || next === 'GUARANTOR_PAN'
+                    ? 'Front'
+                    : next === 'CUSTOMER_PHOTO'
+                      ? 'Photo'
+                      : next === 'GUARANTOR_PHOTO'
+                        ? 'Guarantor Photo'
+                        : ''
+                );
               }}
               className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
             >
@@ -236,6 +246,8 @@ export default function CustomerDocumentsTab({ customerId }) {
               <option value="AADHAAR">Aadhaar Card</option>
               <option value="CUSTOMER_PHOTO">Customer Photo</option>
               <option value="GUARANTOR_PHOTO">Guarantor Photo</option>
+              <option value="GUARANTOR_PAN">Guarantor PAN Card</option>
+              <option value="GUARANTOR_AADHAAR">Guarantor Aadhaar Card</option>
               <option value="CHEQUE">Cheque</option>
               <option value="AGREEMENT">Agreement</option>
             </select>

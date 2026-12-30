@@ -23,7 +23,16 @@ const upload = multer({
   },
 });
 
-const DOC_TYPES = ['PAN', 'AADHAAR', 'CUSTOMER_PHOTO', 'GUARANTOR_PHOTO', 'CHEQUE', 'AGREEMENT'];
+const DOC_TYPES = [
+  'PAN',
+  'AADHAAR',
+  'CUSTOMER_PHOTO',
+  'GUARANTOR_PHOTO',
+  'GUARANTOR_PAN',
+  'GUARANTOR_AADHAAR',
+  'CHEQUE',
+  'AGREEMENT',
+];
 
 const uploadBodySchema = z.object({
   documentType: z.enum(DOC_TYPES),

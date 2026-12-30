@@ -22,6 +22,7 @@ import Modal from '../components/Modal';
 import ConfirmDialog from '../components/ConfirmDialog';
 import Pagination from '../components/Pagination';
 import CustomerDocumentsSection from '../components/CustomerDocumentsSection';
+import EditCustomerDocumentsSection from '../components/EditCustomerDocumentsSection';
 import BounceSchedulePreview from '../components/BounceSchedulePreview';
 import { useToast } from '../context/ToastContext';
 
@@ -93,6 +94,8 @@ export default function CustomersPage() {
   const [stagedDocs, setStagedDocs] = useState({});
   const [docProgress, setDocProgress] = useState({});
   const [docUploaded, setDocUploaded] = useState({});
+  const [editDocSummary, setEditDocSummary] = useState({ loaded: false, missingRequired: [], uploadedCount: 0 });
+  const [showEditDocValidation, setShowEditDocValidation] = useState(false);
 
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
@@ -238,6 +241,8 @@ export default function CustomersPage() {
     });
     setImeiWarning(null);
     setLoanIdWarning(null);
+    setEditDocSummary({ loaded: false, missingRequired: [], uploadedCount: 0 });
+    setShowEditDocValidation(false);
     setModalOpen(true);
   };
 
@@ -259,6 +264,11 @@ export default function CustomersPage() {
     }
     if (imeiWarning) {
       showToast('Duplicate Customer IMEI is not allowed. Please enter a unique IMEI.', 'error');
+      return;
+    }
+    if (editing && editDocSummary.loaded && editDocSummary.missingRequired.length > 0) {
+      setShowEditDocValidation(true);
+      showToast(`Missing mandatory document(s): ${editDocSummary.missingRequired.join(', ')}`, 'error');
       return;
     }
     setSaving(true);
@@ -611,7 +621,7 @@ export default function CustomersPage() {
         title={editing ? `Edit Customer — ${editing.loan_id}` : 'Add New Customer'}
         subtitle={
           editing
-            ? 'Update customer, device, and guarantor details.'
+            ? 'Update customer, guarantor, and encrypted KYC documents directly inside this modal.'
             : 'Fill in Loan & Customer Details, optional Guarantor Details, and EMI & Verification Documents.'
         }
         size="xl"
@@ -749,7 +759,17 @@ export default function CustomersPage() {
             </div>
           </div>
 
-          {/* SECTION C: EMI & Documents */}
+          {/* SECTION C (Edit Mode): Customer & Guarantor Documents */}
+          {editing && (
+            <EditCustomerDocumentsSection
+              customerId={editing.id}
+              disabled={saving}
+              showMissingError={showEditDocValidation}
+              onDocsSummaryChange={setEditDocSummary}
+            />
+          )}
+
+          {/* SECTION C (Create Mode): EMI & Documents */}
           {!editing && (
             <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-4">
               <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
@@ -837,8 +857,8 @@ export default function CustomersPage() {
             </div>
           )}
 
-          <div className="flex justify-end gap-3 pt-2 border-t border-slate-100">
-            <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 text-sm border border-slate-300 rounded-lg">Cancel</button>
+          <div className="sticky -bottom-5 -mx-6 px-6 py-3.5 bg-white/95 backdrop-blur-xs border-t border-slate-200 flex justify-end gap-3 z-10">
+            <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 text-sm border border-slate-300 rounded-lg bg-white hover:bg-slate-50">Cancel</button>
             <button type="submit" disabled={saving || Boolean(imeiWarning) || Boolean(loanIdWarning)} className="px-5 py-2 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-lg disabled:opacity-60">
               {saving ? 'Saving...' : editing ? 'Update Customer' : 'Save Customer & Loan'}
             </button>

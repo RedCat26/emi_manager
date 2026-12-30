@@ -17,6 +17,8 @@ const ALLOWED_TYPES_BY_DOC = {
   AADHAAR: new Set(['image/jpeg', 'image/png', 'application/pdf']),
   CUSTOMER_PHOTO: new Set(['image/jpeg', 'image/png', 'application/pdf']),
   GUARANTOR_PHOTO: new Set(['image/jpeg', 'image/png', 'application/pdf']),
+  GUARANTOR_PAN: new Set(['image/jpeg', 'image/png', 'application/pdf']),
+  GUARANTOR_AADHAAR: new Set(['image/jpeg', 'image/png', 'application/pdf']),
   CHEQUE: new Set(['image/jpeg', 'image/png', 'application/pdf']),
   AGREEMENT: new Set(['application/pdf', 'image/jpeg', 'image/png']),
 };

@@ -206,13 +206,12 @@ function ExistingDocCard({
         <div className="flex items-start justify-between gap-2 mb-2.5">
           <div className="flex items-center gap-2 min-w-0">
             <div
-              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-                doc
-                  ? 'bg-emerald-100 text-emerald-700'
-                  : isGuarantor
-                    ? 'bg-indigo-50 text-indigo-600'
-                    : 'bg-slate-100 text-slate-600'
-              }`}
+              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${doc
+                ? 'bg-emerald-100 text-emerald-700'
+                : isGuarantor
+                  ? 'bg-indigo-50 text-indigo-600'
+                  : 'bg-slate-100 text-slate-600'
+                }`}
             >
               <Icon className="w-4 h-4" />
             </div>
@@ -233,11 +232,10 @@ function ExistingDocCard({
             </span>
           ) : (
             <span
-              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${
-                isMissingRequired
-                  ? 'bg-rose-100 text-rose-700'
-                  : 'bg-slate-100 text-slate-500'
-              }`}
+              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${isMissingRequired
+                ? 'bg-rose-100 text-rose-700'
+                : 'bg-slate-100 text-slate-500'
+                }`}
             >
               Not Uploaded
             </span>
